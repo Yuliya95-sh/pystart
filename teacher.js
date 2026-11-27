@@ -59,6 +59,33 @@
   // Копии одного ученика: одинаковые имя и класс (без учёта регистра, пробелов, ё/е)
   const normName = (s) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/ё/g, "е");
   const dupKey = (s) => normName(s.name) + "|" + normName(s.cls);
+  // основной аккаунт — с наибольшим прогрессом, затем с большим числом решённого, затем недавний
+  const mainFirst = (a, b) => (Number(b.pct) || 0) - (Number(a.pct) || 0)
+    || ((Number(b.lessons) || 0) + (Number(b.tasks) || 0) + (Number(b.extra) || 0) + (Number(b.quizzes) || 0))
+     - ((Number(a.lessons) || 0) + (Number(a.tasks) || 0) + (Number(a.extra) || 0) + (Number(a.quizzes) || 0))
+    || new Date(b.last) - new Date(a.last);
+
+  async function mergeAll(groups, card) {
+    const copies = groups.reduce((n, g) => n + g.length - 1, 0);
+    if (!confirm(`Объединить все копии автоматически?\n\nУчеников: ${groups.length}, копий к удалению: ${copies}.\nДля каждого ученика останется аккаунт с наибольшим прогрессом, история копий перейдёт к нему. Прогресс копий не переносится. Отменить нельзя.`)) return;
+    const status = h(`<div class="note" style="margin:10px 0"><div class="note-title">Объединяем…</div><p class="small" style="margin:4px 0 0">0 из ${groups.length}. Не закрывайте страницу.</p></div>`);
+    card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    card.insertBefore(status, card.children[2] || null);
+    let done = 0, removed = 0, failed = [];
+    for (const g of groups) {
+      const [keep, ...rest] = g.slice().sort(mainFirst);
+      try {
+        const j = await post({ action: "deleteStudents", sids: rest.map((s) => s.sid), keep: keep.sid });
+        removed += j.removed || 0;
+      } catch (x) { failed.push(`${keep.name}: ${x.message}`); }
+      done++;
+      status.querySelector("p").textContent = `${done} из ${groups.length}. Не закрывайте страницу.`;
+    }
+    state.data = null;
+    alert(`Готово: объединено учеников — ${done - failed.length}, удалено копий — ${removed}.` + (failed.length ? `\n\nНе получилось (${failed.length}):\n${failed.slice(0, 10).join("\n")}` : ""));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  }
+
   function dupGroups(students) {
     const g = {};
     students.forEach((s) => (g[dupKey(s)] = g[dupKey(s)] || []).push(s));
@@ -216,9 +243,11 @@
     if (dups.length) {
       const card = h(`<div class="card t-dups" style="margin-bottom:16px"><h2 style="margin:0 0 4px">👥 Возможные копии аккаунтов: ${dups.length}</h2>
         <p class="small muted" style="margin:0 0 10px">Ученики с одинаковыми именем и классом — обычно это один человек, который забыл PIN и зарегистрировался заново.
-        Нажмите «Оставить этот» у основного аккаунта (обычно с большим прогрессом) — остальные удалятся, их история перейдёт к нему.</p></div>`);
+        Нажмите «Оставить этот» у основного аккаунта (обычно с большим прогрессом) — остальные удалятся, их история перейдёт к нему.</p>
+        <button class="btn btn-primary btn-sm" data-a="mergeAll" style="margin-bottom:8px">⚡ Объединить все автоматически</button></div>`);
+      card.querySelector('[data-a="mergeAll"]').onclick = () => mergeAll(dups, card);
       dups.forEach((grp) => {
-        grp.sort((a, b) => (Number(b.pct) || 0) - (Number(a.pct) || 0) || new Date(b.last) - new Date(a.last));
+        grp.sort(mainFirst);
         const box = h(`<div class="t-dup"><div class="t-dup-name"><b>${esc(grp[0].name)}</b> <span class="muted">${esc(grp[0].cls)}</span> · аккаунтов: ${grp.length}</div></div>`);
         grp.forEach((s) => {
           const row = h(`<div class="t-dup-row"><div><a href="#/teacher/${encodeURIComponent(s.sid)}"><b>${Number(s.pct) || 0}%</b> · уроков ${s.lessons}, задач ${s.tasks}+${s.extra}, тестов ${s.quizzes}</a>
