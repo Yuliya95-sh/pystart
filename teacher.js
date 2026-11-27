@@ -315,7 +315,16 @@
     if (warn) body.appendChild(h(`<div class="note warn" style="margin-bottom:14px"><div class="note-title">Не всё загрузилось</div><p>${esc(warn)}</p></div>`));
     body.appendChild(h(`<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px;text-transform:none">${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.cls)}</span></h2>
       <p class="small muted" style="margin:0">Первый вход: ${when(s.first)} · последняя активность: ${when(s.last)} · действий: ${s.actions}</p>
-      <div class="btn-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-a="del">🗑 Удалить ученика</button></div></div>`));
+      <div class="btn-row t-pin" style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-a="pin">🔑 Сбросить PIN</button><button class="btn btn-ghost btn-sm" data-a="del">🗑 Удалить ученика</button></div></div>`));
+    body.querySelector('[data-a="pin"]').onclick = async (e) => {
+      if (!confirm(`Выдать ученику «${s.name}» новый PIN? Старый PIN перестанет работать.`)) return;
+      e.target.disabled = true;
+      try {
+        const r = await post({ action: "resetPin", sid });
+        body.querySelector(".t-pin").insertAdjacentHTML("afterend", `<div class="note" style="margin-top:10px"><div class="note-title">Новый PIN: <span style="font-size:1.4em;letter-spacing:.15em">${esc(r.pin)}</span></div>
+          <p class="small" style="margin:6px 0 0">Передайте ученику. На сайте он открывает вкладку «Вход» и вводит: имя <b>${esc(r.name)}</b>, класс <b>${esc(r.cls)}</b>, PIN <b>${esc(r.pin)}</b>. Весь прогресс вернётся.</p></div>`);
+      } catch (x) { alert("Не удалось сбросить PIN: " + x.message); e.target.disabled = false; }
+    };
     const copies = state.data.students.filter((x) => x.sid !== s.sid && dupKey(x) === dupKey(s));
     if (copies.length) {
       const n = h(`<div class="note warn" style="margin-bottom:14px"><div class="note-title">👥 У этого ученика есть копии: ${copies.length}</div>

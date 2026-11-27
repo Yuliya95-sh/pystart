@@ -687,3 +687,7 @@ details.t-quiz { margin-bottom: 12px; }
 .t-dup-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; padding: 6px 0; }
 .t-dup-row .btn-row { margin: 0; }
 @media (max-width: 700px) { .t-dup-row { grid-template-columns: 1fr; } }
+
+/* окно ученика: вкладки «Регистрация / Вход» на всю ширину */
+.ep-gate-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 2px; }
+.ep-gate-tabs .lesson-pill { justify-content: center; text-align: center; padding: 10px 8px; font-size: 15px; font-weight: 700; }

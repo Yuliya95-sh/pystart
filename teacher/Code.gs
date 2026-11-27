@@ -74,7 +74,8 @@ function upsertStudent_(st, snap, progress, nEvents, now) {
   const s = snap || {};
   const prev = i >= 0 ? sh.getRange(i + 2, 1, 1, ST_HEAD.length).getValues()[0] : null;
   const row = [
-    st.sid, cut_(st.name, 80), cut_(st.cls, 20), st.pin || (prev ? prev[3] : ""),
+    // PIN из таблицы главнее: его мог сбросить учитель, а старое устройство ученика помнит прежний
+    st.sid, cut_(st.name, 80), cut_(st.cls, 20), prev && prev[3] ? "'" + prev[3] : st.pin ? "'" + st.pin : "",
     prev ? prev[4] : now, now,
     s.pct != null ? s.pct : prev ? prev[6] : 0,
     s.lessons != null ? s.lessons : prev ? prev[7] : 0,
@@ -93,7 +94,33 @@ function upsertStudent_(st, snap, progress, nEvents, now) {
 function teacherPost_(b) {
   if (b.key !== TEACHER_KEY) return { ok: false, error: "Неверный пароль учителя" };
   if (b.action === "deleteStudents") return deleteStudents_(b.sids || [], b.keep || "");
+  if (b.action === "resetPin") return resetPin_(String(b.sid || ""));
   return { ok: false, error: "Неизвестное действие" };
+}
+
+const norm_ = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ").replace(/ё/g, "е");
+
+// Хэш PIN — так же, как на сайте (tracker.js → pinHash): SHA-256 от "ep|имя|класс|PIN"
+function pinHash_(name, cls, pin) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, "ep|" + norm_(name) + "|" + norm_(cls) + "|" + pin, Utilities.Charset.UTF_8);
+  return bytes.map((b) => ((b < 0 ? b + 256 : b).toString(16)).padStart(2, "0")).join("");
+}
+
+function resetPin_(sid) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = sheet_(STUDENTS, ST_HEAD);
+    const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((r) => String(r[0])) : [];
+    const i = ids.indexOf(sid);
+    if (i < 0) return { ok: false, error: "Ученик не найден" };
+    const r = sh.getRange(i + 2, 1, 1, 3).getValues()[0];
+    const pin = String(Math.floor(Math.random() * 10000)).padStart(4, "0");
+    sh.getRange(i + 2, 4).setValue("'" + pinHash_(r[1], r[2], pin));
+    return { ok: true, pin, name: r[1], cls: r[2] };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function deletedIds_() {
@@ -158,6 +185,11 @@ function deleteStudents_(sids, keep) {
 function doGet(e) {
   const p = e.parameter || {};
   if (p.action === "restore") return restore_(p);
+  if (p.action === "exists") {
+    const sh = sheet_(STUDENTS, ST_HEAD);
+    const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues() : [];
+    return json_({ ok: true, exists: rows.some((r) => r[0] && norm_(r[1]) === norm_(p.name) && norm_(r[2]) === norm_(p.cls)) });
+  }
   if (p.key !== TEACHER_KEY) return json_({ ok: false, error: "Неверный пароль учителя" });
   if (p.action === "summary") return json_({ ok: true, students: students_(), events: lastEvents_(400, null) });
   if (p.action === "student") return json_({ ok: true, events: lastEvents_(2000, p.sid) });
@@ -196,7 +228,7 @@ function restore_(p) {
   const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ").replace(/ё/g, "е");
   for (let k = rows.length - 1; k >= 0; k--) {
     const r = rows[k];
-    if (norm(r[1]) === norm(p.name) && norm(r[2]) === norm(p.cls) && r[3] && r[3] === p.pin) {
+    if (norm(r[1]) === norm(p.name) && norm(r[2]) === norm(p.cls) && r[3] && String(r[3]) === p.pin) {
       return json_({ ok: true, sid: r[0], name: r[1], cls: r[2], progress: safeParse_(r[12], null) });
     }
   }

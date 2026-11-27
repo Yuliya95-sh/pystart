@@ -113,24 +113,35 @@
       g.className = "ep-gate";
       g.innerHTML = `<form class="ep-gate-box card" autocomplete="off">
         <span class="ep-label">Easy Python</span>
-        <h2>${restore ? "Восстановить прогресс" : "Давай познакомимся"}</h2>
+        <div class="lesson-nav ep-gate-tabs">
+          <button type="button" class="lesson-pill ${restore ? "" : "active"}" data-a="reg">Регистрация</button>
+          <button type="button" class="lesson-pill ${restore ? "active" : ""}" data-a="login">Вход</button></div>
+        <h2>${restore ? "С возвращением!" : "Давай познакомимся"}</h2>
         ${notice ? `<div class="note warn small" style="margin:0">${esc(notice)}</div>` : ""}
         <p class="muted small">${restore
-          ? "Введите те же имя, класс и PIN, что и в первый раз, — прогресс загрузится на это устройство."
+          ? "Уже занимались? Введите те же имя, класс и PIN, что при регистрации, — прогресс загрузится на это устройство."
           : "Учитель будет видеть ваши уроки, проверки задач и результаты тестов. PIN нужен, чтобы продолжить с другого устройства."}</p>
         <label>Фамилия и имя<input type="text" name="name" required minlength="3" maxlength="60" placeholder="Например: Ахметова Алия"></label>
         <label>Класс<input type="text" name="cls" required maxlength="12" placeholder="Например: 11А"></label>
-        <label>PIN — 4 цифры<input type="text" name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Придумайте и запомните"></label>
+        <label>PIN — 4 цифры<input type="text" name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="${restore ? "Ваш PIN" : "Придумайте и запомните"}"></label>
         <div class="ep-gate-err small"></div>
-        <button class="btn btn-primary" type="submit">${restore ? "Восстановить" : "Начать"}</button>
-        <button class="btn btn-ghost" type="button" data-a="switch">${restore ? "Я здесь впервые" : "Я уже занимался(ась) — восстановить прогресс"}</button>
+        <button class="btn btn-primary" type="submit">${restore ? "Войти" : "Зарегистрироваться"}</button>
+        ${restore ? `<p class="small muted" style="text-align:center;margin:0">Забыли PIN? Скажите учителю — он выдаст новый.</p>`
+          : `<p class="small muted" style="text-align:center;margin:0">Уже регистрировались — откройте вкладку «Вход», не создавайте новый аккаунт.</p>`}
         <a class="small" href="#/teacher" data-a="teacher" style="text-align:center;display:block;margin-top:4px">👩‍🏫 Я учитель — войти в журнал</a>
       </form>`;
       document.body.appendChild(g);
       document.body.classList.add("gate-open");
       const f = g.querySelector("form");
       const err = g.querySelector(".ep-gate-err");
-      g.querySelector('[data-a="switch"]').onclick = () => this.showGate(restore ? "" : "restore");
+      g.querySelector('[data-a="reg"]').onclick = () => { if (restore) this.showGate(""); };
+      g.querySelector('[data-a="login"]').onclick = () => { if (!restore) this.showGate("restore"); };
+      let dupWarned = "";
+      const ask = async (params) => {
+        const u = new URL(endpoint());
+        Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
+        return (await fetch(u)).json();
+      };
       g.querySelector('[data-a="teacher"]').onclick = (e) => {
         e.preventDefault();
         g.remove(); document.body.classList.remove("gate-open");
@@ -150,7 +161,17 @@
             const u = new URL(endpoint()); u.searchParams.set("action", "restore");
             u.searchParams.set("name", name); u.searchParams.set("cls", cls); u.searchParams.set("pin", hash);
             const j = await (await fetch(u)).json();
-            if (!j.ok) { err.textContent = j.error || "Не найдено."; btn.disabled = false; return; }
+            if (!j.ok) {
+              // подскажем, что не так: имя/класс или PIN
+              let ex = null;
+              try { ex = await ask({ action: "exists", name, cls }); } catch (x) {}
+              err.textContent = ex && ex.ok && ex.exists === true
+                ? "Ученик найден, но PIN не подходит. Проверьте PIN или попросите учителя выдать новый."
+                : ex && ex.ok && ex.exists === false
+                  ? "Ученика с таким именем и классом нет. Проверьте написание (как при регистрации) или зарегистрируйтесь."
+                  : j.error || "Не найдено.";
+              btn.disabled = false; return;
+            }
             this.setStudent({ sid: j.sid, name: j.name, cls: j.cls, pin: hash });
             if (j.progress) this.hooks.onRestore(j.progress);
             this.log({ type: "login", title: "Восстановление прогресса" });
@@ -158,6 +179,27 @@
           } catch (x) { err.textContent = "Нет связи с журналом. Проверьте интернет."; btn.disabled = false; }
           return;
         }
+        // уже зарегистрирован? те же имя, класс и PIN — просто входим; то же имя с другим PIN — подсказываем «Вход»
+        btn.disabled = true;
+        try {
+          const j = await ask({ action: "restore", name, cls, pin: hash });
+          if (j.ok) {
+            this.setStudent({ sid: j.sid, name: j.name, cls: j.cls, pin: hash });
+            if (j.progress) this.hooks.onRestore(j.progress);
+            this.log({ type: "login", title: "Вход (повторная регистрация)" });
+            this.closeGate(); return;
+          }
+          const key = norm(name) + "|" + norm(cls);
+          if (dupWarned !== key) {
+            const k = await ask({ action: "exists", name, cls });
+            if (k.ok && k.exists) {
+              dupWarned = key; btn.disabled = false;
+              err.innerHTML = `Ученик «${esc(name)}», класс ${esc(cls)} уже зарегистрирован. Если это вы — откройте вкладку <b>«Вход»</b> (забыли PIN — учитель выдаст новый). Если это другой человек с таким же именем — нажмите «Зарегистрироваться» ещё раз.`;
+              return;
+            }
+          }
+        } catch (x) { /* нет связи — регистрируем как обычно */ }
+        btn.disabled = false;
         this.setStudent({ sid: newId(), name, cls, pin: hash });
         this.log({ type: "login", title: "Первый вход" });
         this.markSnapshot();
