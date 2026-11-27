@@ -90,6 +90,7 @@
         // text/plain — «простой» запрос без предварительной проверки CORS
         const r = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" });
         const j = await r.json().catch(() => ({ ok: r.ok }));
+        if (j.ok && j.deleted) { this.accountDeleted(); return; }
         if (j.ok) { this.drop(batch.length); this._dirtySnap = false; }
       } catch (e) { /* нет связи — попробуем позже */ }
       this.sending = false;
@@ -99,7 +100,7 @@
     markSnapshot() { this._dirtySnap = true; },
 
     /* ---------- окно входа ---------- */
-    showGate(mode) {
+    showGate(mode, notice) {
       if (location.hash.startsWith("#/teacher")) {
         // учителю окно входа не мешает: покажем, когда уйдёт со страницы учителя
         const again = () => { if (!location.hash.startsWith("#/teacher") && !this.student) { removeEventListener("hashchange", again); this.showGate(); } };
@@ -113,6 +114,7 @@
       g.innerHTML = `<form class="ep-gate-box card" autocomplete="off">
         <span class="ep-label">Easy Python</span>
         <h2>${restore ? "Восстановить прогресс" : "Давай познакомимся"}</h2>
+        ${notice ? `<div class="note warn small" style="margin:0">${esc(notice)}</div>` : ""}
         <p class="muted small">${restore
           ? "Введите те же имя, класс и PIN, что и в первый раз, — прогресс загрузится на это устройство."
           : "Учитель будет видеть ваши уроки, проверки задач и результаты тестов. PIN нужен, чтобы продолжить с другого устройства."}</p>
@@ -122,12 +124,19 @@
         <div class="ep-gate-err small"></div>
         <button class="btn btn-primary" type="submit">${restore ? "Восстановить" : "Начать"}</button>
         <button class="btn btn-ghost" type="button" data-a="switch">${restore ? "Я здесь впервые" : "Я уже занимался(ась) — восстановить прогресс"}</button>
+        <a class="small" href="#/teacher" data-a="teacher" style="text-align:center;display:block;margin-top:4px">👩‍🏫 Я учитель — войти в журнал</a>
       </form>`;
       document.body.appendChild(g);
       document.body.classList.add("gate-open");
       const f = g.querySelector("form");
       const err = g.querySelector(".ep-gate-err");
       g.querySelector('[data-a="switch"]').onclick = () => this.showGate(restore ? "" : "restore");
+      g.querySelector('[data-a="teacher"]').onclick = (e) => {
+        e.preventDefault();
+        g.remove(); document.body.classList.remove("gate-open");
+        location.hash = "#/teacher";
+        this.showGate();   // окно вернётся, если уйти со страницы учителя без входа ученика
+      };
       setTimeout(() => f.name.focus(), 50);
       f.onsubmit = async (e) => {
         e.preventDefault();
@@ -161,6 +170,14 @@
       this.hooks.onLogin && this.hooks.onLogin();
     },
     setStudent(s) { this.student = s; ls.set(LS_ID, s); },
+    // учитель удалил этот аккаунт (копию): выходим и просим войти в основной
+    accountDeleted() {
+      this.sending = false;
+      this.student = null; ls.del(LS_ID);
+      this.queue = []; ls.del(LS_Q);
+      this.hooks.onLogout && this.hooks.onLogout();
+      this.showGate("restore", "Учитель удалил этот аккаунт — скорее всего, это была копия. Войдите в свой основной аккаунт: имя, класс и PIN. Забыли PIN — спросите учителя.");
+    },
     logout() {
       if (!confirm("Сменить ученика? Прогресс на этом устройстве будет очищен (его можно восстановить по имени, классу и PIN).")) return;
       this.flush(true);

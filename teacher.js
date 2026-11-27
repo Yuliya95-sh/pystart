@@ -46,6 +46,40 @@
     }
   }
 
+  async function post(data) {
+    let r;
+    try { r = await fetch(endpoint(), { method: "POST", body: JSON.stringify(Object.assign({ key: getKey() }, data)), headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" }); }
+    catch (x) { throw new Error("нет связи с Google (проверьте интернет)"); }
+    const j = await r.json().catch(() => null);
+    if (!j) throw new Error("скрипт таблицы не ответил. Обновили ли вы Code.gs (новая версия)?");
+    if (!j.ok) throw new Error(j.error === "no student" ? "скрипт таблицы старый — обновите Code.gs (новая версия развертывания)" : j.error || "ошибка");
+    return j;
+  }
+
+  // Копии одного ученика: одинаковые имя и класс (без учёта регистра, пробелов, ё/е)
+  const normName = (s) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/ё/g, "е");
+  const dupKey = (s) => normName(s.name) + "|" + normName(s.cls);
+  function dupGroups(students) {
+    const g = {};
+    students.forEach((s) => (g[dupKey(s)] = g[dupKey(s)] || []).push(s));
+    return Object.values(g).filter((l) => l.length > 1);
+  }
+
+  // Удаление / объединение: keep — оставить этот аккаунт и перенести к нему историю копий
+  async function removeStudents(list, keep) {
+    const names = list.map((s) => `• ${s.name}, ${s.cls} — ${Number(s.pct) || 0}%, последняя активность ${new Date(s.last).toLocaleDateString("ru-RU")}`).join("\n");
+    const msg = keep
+      ? `Оставить аккаунт «${keep.name}» (${Number(keep.pct) || 0}%) и удалить копии:\n${names}\n\nИстория действий копий перейдёт к оставленному аккаунту. Прогресс копий не переносится. Отменить нельзя.`
+      : `Удалить ученика и всю его историю?\n${names}\n\nОтменить нельзя.`;
+    if (!confirm(msg)) return false;
+    try {
+      const j = await post({ action: "deleteStudents", sids: list.map((s) => s.sid), keep: keep ? keep.sid : "" });
+      state.data = null;
+      alert(keep ? `Готово: удалено копий — ${j.removed}, перенесено действий — ${j.moved}.` : `Готово: ученик удалён.`);
+      return true;
+    } catch (x) { alert("Не удалось удалить: " + x.message); return false; }
+  }
+
   // Google-таблица превращала результат «1/5» в дату. Восстанавливаем такие старые записи:
   // число пройденных тестов не больше общего, поэтому берём меньшее из «день / месяц».
   function fixScore(s) {
@@ -178,6 +212,27 @@
     tools.querySelector('[data-f="q"]').oninput = (e) => { state.search = e.target.value; clearTimeout(state.st); state.st = setTimeout(() => { renderAll(C, body); const i = body.querySelector('[data-f="q"]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
     body.appendChild(tools);
 
+    const dups = dupGroups(students);
+    if (dups.length) {
+      const card = h(`<div class="card t-dups" style="margin-bottom:16px"><h2 style="margin:0 0 4px">👥 Возможные копии аккаунтов: ${dups.length}</h2>
+        <p class="small muted" style="margin:0 0 10px">Ученики с одинаковыми именем и классом — обычно это один человек, который забыл PIN и зарегистрировался заново.
+        Нажмите «Оставить этот» у основного аккаунта (обычно с большим прогрессом) — остальные удалятся, их история перейдёт к нему.</p></div>`);
+      dups.forEach((grp) => {
+        grp.sort((a, b) => (Number(b.pct) || 0) - (Number(a.pct) || 0) || new Date(b.last) - new Date(a.last));
+        const box = h(`<div class="t-dup"><div class="t-dup-name"><b>${esc(grp[0].name)}</b> <span class="muted">${esc(grp[0].cls)}</span> · аккаунтов: ${grp.length}</div></div>`);
+        grp.forEach((s) => {
+          const row = h(`<div class="t-dup-row"><div><a href="#/teacher/${encodeURIComponent(s.sid)}"><b>${Number(s.pct) || 0}%</b> · уроков ${s.lessons}, задач ${s.tasks}+${s.extra}, тестов ${s.quizzes}</a>
+            <div class="small muted">первый вход ${new Date(s.first).toLocaleDateString("ru-RU")} · активность ${when(s.last)}</div></div>
+            <span class="btn-row"><button class="btn btn-primary btn-sm" data-a="keep">Оставить этот</button><button class="btn btn-ghost btn-sm" data-a="del">Удалить</button></span></div>`);
+          row.querySelector('[data-a="keep"]').onclick = async () => { if (await removeStudents(grp.filter((x) => x !== s), s)) window.dispatchEvent(new HashChangeEvent("hashchange")); };
+          row.querySelector('[data-a="del"]').onclick = async () => { if (await removeStudents([s], null)) window.dispatchEvent(new HashChangeEvent("hashchange")); };
+          box.appendChild(row);
+        });
+        card.appendChild(box);
+      });
+      body.appendChild(card);
+    }
+
     if (!students.length) {
       body.appendChild(h(`<div class="card"><p style="margin:0">Пока никто не входил. Как только ученик введёт имя на сайте, он появится здесь.</p></div>`));
     } else {
@@ -230,7 +285,17 @@
     body.innerHTML = "";
     if (warn) body.appendChild(h(`<div class="note warn" style="margin-bottom:14px"><div class="note-title">Не всё загрузилось</div><p>${esc(warn)}</p></div>`));
     body.appendChild(h(`<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px;text-transform:none">${esc(s.name)} <span class="muted" style="font-weight:500">${esc(s.cls)}</span></h2>
-      <p class="small muted" style="margin:0">Первый вход: ${when(s.first)} · последняя активность: ${when(s.last)} · действий: ${s.actions}</p></div>`));
+      <p class="small muted" style="margin:0">Первый вход: ${when(s.first)} · последняя активность: ${when(s.last)} · действий: ${s.actions}</p>
+      <div class="btn-row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-a="del">🗑 Удалить ученика</button></div></div>`));
+    const copies = state.data.students.filter((x) => x.sid !== s.sid && dupKey(x) === dupKey(s));
+    if (copies.length) {
+      const n = h(`<div class="note warn" style="margin-bottom:14px"><div class="note-title">👥 У этого ученика есть копии: ${copies.length}</div>
+        <p class="small" style="margin:4px 0 8px">${copies.map((c) => `<a href="#/teacher/${encodeURIComponent(c.sid)}">${Number(c.pct) || 0}%, активность ${new Date(c.last).toLocaleDateString("ru-RU")}</a>`).join(" · ")}</p>
+        <button class="btn btn-primary btn-sm" data-a="merge">Оставить этот аккаунт, копии удалить</button></div>`);
+      n.querySelector('[data-a="merge"]').onclick = async () => { if (await removeStudents(copies, s)) location.hash = "#/teacher"; };
+      body.appendChild(n);
+    }
+    body.querySelector('[data-a="del"]').onclick = async () => { if (await removeStudents([s], null)) location.hash = "#/teacher"; };
     body.appendChild(h(`<div class="stats ep-stats" style="margin-bottom:16px">
       <div class="stat hl"><b>${Number(s.pct) || 0}%</b><span>общий прогресс</span></div>
       <div class="stat"><b>${s.lessons}</b><span>уроков изучено</span></div>

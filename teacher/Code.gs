@@ -13,7 +13,9 @@ const TEACHER_KEY = "поменяйте-меня";
 
 const EVENTS = "События";
 const STUDENTS = "Ученики";
+const DELETED = "Удалённые";
 const EV_HEAD = ["Время (сервер)", "Время (ученик)", "ID ученика", "Ученик", "Класс", "Действие", "Модуль", "Элемент", "Название", "Успех", "Результат", "Подробности", "Код"];
+const DEL_HEAD = ["ID ученика", "Ученик", "Класс", "Удалён", "История перенесена к"];
 const ST_HEAD = ["ID ученика", "Ученик", "Класс", "PIN (хэш)", "Первый вход", "Последняя активность", "Прогресс %", "Уроки", "Задачи", "Отработка", "Тесты", "Модули (JSON)", "Прогресс (JSON)", "Действий"];
 
 function sheet_(name, head) {
@@ -38,12 +40,15 @@ const cut_ = (s, n) => (s == null ? "" : String(s).slice(0, n));
 function doPost(e) {
   let body;
   try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: "bad json" }); }
+  if (body.action) return json_(teacherPost_(body));
   const st = body.student || {};
   if (!st.sid || !st.name) return json_({ ok: false, error: "no student" });
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    // учитель удалил этот аккаунт (например, копию) — ничего не записываем, сайт ученика выйдет из него
+    if (deletedIds_().has(st.sid)) return json_({ ok: true, deleted: true });
     const now = new Date();
     const events = (body.events || []).slice(0, 200);
     if (events.length) {
@@ -82,6 +87,71 @@ function upsertStudent_(st, snap, progress, nEvents, now) {
   ];
   if (i >= 0) sh.getRange(i + 2, 1, 1, ST_HEAD.length).setValues([row]);
   else sh.appendRow(row);
+}
+
+/* ---------- действия учителя (POST с паролем) ---------- */
+function teacherPost_(b) {
+  if (b.key !== TEACHER_KEY) return { ok: false, error: "Неверный пароль учителя" };
+  if (b.action === "deleteStudents") return deleteStudents_(b.sids || [], b.keep || "");
+  return { ok: false, error: "Неизвестное действие" };
+}
+
+function deletedIds_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DELETED);
+  if (!sh || sh.getLastRow() < 2) return new Set();
+  return new Set(sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((r) => String(r[0])));
+}
+
+// Удаляет учеников (строки в «Ученики»). keep — ID аккаунта, к которому переносится история копий;
+// без keep история удалённых учеников тоже удаляется.
+function deleteStudents_(sids, keep) {
+  sids = sids.map(String).filter((x) => x && x !== keep);
+  if (!sids.length) return { ok: false, error: "Не выбраны ученики" };
+  const kill = new Set(sids);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const st = sheet_(STUDENTS, ST_HEAD);
+    const n = st.getLastRow() - 1;
+    const rows = n > 0 ? st.getRange(2, 1, n, ST_HEAD.length).getValues() : [];
+    if (keep && !rows.some((r) => String(r[0]) === keep)) return { ok: false, error: "Аккаунт, который нужно оставить, не найден" };
+    const del = sheet_(DELETED, DEL_HEAD), now = new Date();
+    let removed = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (!kill.has(String(rows[i][0]))) continue;
+      del.appendRow([rows[i][0], rows[i][1], rows[i][2], now, keep]);
+      st.deleteRow(i + 2);
+      removed++;
+    }
+    // история действий: переносим к оставшемуся аккаунту или удаляем
+    const ev = sheet_(EVENTS, EV_HEAD);
+    const m = ev.getLastRow() - 1;
+    let moved = 0;
+    if (m > 0) {
+      const all = ev.getRange(2, 1, m, EV_HEAD.length).getValues();
+      if (keep) {
+        const keepRow = rows.find((r) => String(r[0]) === keep);
+        const col = all.map((r) => {
+          if (!kill.has(String(r[2]))) return [r[2], r[3], r[4]];
+          moved++;
+          return [keep, keepRow[1], keepRow[2]];
+        });
+        if (moved) ev.getRange(2, 3, m, 3).setValues(col);
+      } else {
+        const rest = all.filter((r) => !kill.has(String(r[2])));
+        if (rest.length < all.length) {
+          ev.getRange(2, 1, m, EV_HEAD.length).clearContent();
+          // «=…» в коде ученика не должно стать формулой
+          const safe = rest.map((r) => r.map((v) => (typeof v === "string" && /^[=+]/.test(v) ? "'" + v : v)));
+          if (safe.length) ev.getRange(2, 1, safe.length, EV_HEAD.length).setValues(safe);
+          // очищенные строки внизу пустые — getLastRow() их не считает
+        }
+      }
+    }
+    return { ok: true, removed, moved };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ---------- чтение: страница учителя и восстановление прогресса ---------- */

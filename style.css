@@ -680,3 +680,10 @@ details.t-quiz { margin-bottom: 12px; }
   .t-ans-row { flex-direction: column; gap: 0; }
   .t-attempts { margin-left: 4px; }
 }
+
+/* учитель: копии аккаунтов */
+.t-dup { border-top: 1px solid var(--border); padding: 10px 0 4px; }
+.t-dup-name { margin-bottom: 6px; }
+.t-dup-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; padding: 6px 0; }
+.t-dup-row .btn-row { margin: 0; }
+@media (max-width: 700px) { .t-dup-row { grid-template-columns: 1fr; } }
