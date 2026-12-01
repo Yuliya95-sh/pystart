@@ -173,7 +173,7 @@
               btn.disabled = false; return;
             }
             this.setStudent({ sid: j.sid, name: j.name, cls: j.cls, pin: hash });
-            if (j.progress) this.hooks.onRestore(j.progress);
+            if (j.progress) this.hooks.onRestore(j.progress, j.code);
             this.log({ type: "login", title: "Восстановление прогресса" });
             this.closeGate();
           } catch (x) { err.textContent = "Нет связи с журналом. Проверьте интернет."; btn.disabled = false; }
@@ -185,7 +185,7 @@
           const j = await ask({ action: "restore", name, cls, pin: hash });
           if (j.ok) {
             this.setStudent({ sid: j.sid, name: j.name, cls: j.cls, pin: hash });
-            if (j.progress) this.hooks.onRestore(j.progress);
+            if (j.progress) this.hooks.onRestore(j.progress, j.code);
             this.log({ type: "login", title: "Вход (повторная регистрация)" });
             this.closeGate(); return;
           }

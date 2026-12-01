@@ -1209,7 +1209,12 @@ score = <span class="n">int</span>(<span class="n">input</span>())
         },
         // прогресс без кода решений — для восстановления на другом устройстве
         progress: () => ({ lessons: Store.data.lessons, tasks: Store.data.tasks, quiz: Store.data.quiz, fails: Store.data.fails }),
-        onRestore: (p) => { Object.assign(Store.data, { lessons: p.lessons || {}, tasks: p.tasks || {}, quiz: p.quiz || {}, fails: p.fails || {} }); Store.save(); render(); toast("Прогресс восстановлен"); },
+        onRestore: (p, code) => {
+          Object.assign(Store.data, { lessons: p.lessons || {}, tasks: p.tasks || {}, quiz: p.quiz || {}, fails: p.fails || {} });
+          // код принятых решений из журнала — задачи откроются с решением ученика
+          Object.entries(code || {}).forEach(([k, v]) => { if (!Store.data.code[k]) Store.data.code[k] = v; });
+          Store.save(); render(); toast("Прогресс восстановлен");
+        },
         onLogout: () => { Store.reset(); try { localStorage.setItem(STORE_KEY, JSON.stringify(Store.data)); } catch (e) {} render(); },
         onLogin: () => render(),
       });

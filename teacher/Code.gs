@@ -229,10 +229,27 @@ function restore_(p) {
   for (let k = rows.length - 1; k >= 0; k--) {
     const r = rows[k];
     if (norm(r[1]) === norm(p.name) && norm(r[2]) === norm(p.cls) && r[3] && String(r[3]) === p.pin) {
-      return json_({ ok: true, sid: r[0], name: r[1], cls: r[2], progress: safeParse_(r[12], null) });
+      return json_({ ok: true, sid: r[0], name: r[1], cls: r[2], progress: safeParse_(r[12], null), code: solvedCode_(r[0]) });
     }
   }
   return json_({ ok: false, error: "Ученик с таким именем, классом и PIN не найден" });
+}
+
+// Код последнего принятого решения каждой задачи ученика — чтобы на новом устройстве задачи открывались с его кодом
+function solvedCode_(sid) {
+  const sh = sheet_(EVENTS, EV_HEAD);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return {};
+  const take = Math.min(n, 40000);
+  const rows = sh.getRange(n + 1 - take + 1, 1, take, EV_HEAD.length).getValues();
+  const out = {};
+  for (let k = rows.length - 1; k >= 0; k--) {
+    const r = rows[k];
+    if (String(r[2]) !== String(sid) || r[5] !== "check" || r[9] !== "да" || !r[12]) continue;
+    const key = r[6] + "." + r[7];
+    if (!(key in out)) out[key] = String(r[12]);
+  }
+  return out;
 }
 
 function safeParse_(s, d) {
