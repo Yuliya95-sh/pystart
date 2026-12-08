@@ -60,19 +60,62 @@ function doPost(e) {
       const sh = sheet_(EVENTS, EV_HEAD);
       sh.getRange(sh.getLastRow() + 1, 1, rows.length, EV_HEAD.length).setValues(rows);
     }
-    upsertStudent_(st, body.snapshot, body.progress, events.filter((ev) => !ev.sid || ev.sid === st.sid).length, now);
+    const sent = body.progress;
+    const merged = upsertStudent_(st, body.snapshot, sent, events.filter((ev) => !ev.sid || ev.sid === st.sid).length, now, body.progressReset);
+    if (!merged) return json_({ ok: true });
+    // задачи, решённые на другом устройстве, — вместе с кодом решения
+    const fresh = Object.keys(merged.tasks || {}).filter((k) => merged.tasks[k] && !((sent || {}).tasks || {})[k]);
+    let code = {};
+    if (fresh.length) {
+      const all = solvedCode_(st.sid);
+      fresh.forEach((k) => { if (all[k]) code[k] = all[k]; });
+    }
+    return json_({ ok: true, progress: merged, code: code });
   } finally {
     lock.releaseLock();
   }
-  return json_({ ok: true });
 }
 
-function upsertStudent_(st, snap, progress, nEvents, now) {
+/* ---------- прогресс с нескольких устройств (компьютер + телефон): объединяем, ничего не теряя ---------- */
+function mergeProgress_(a, b) {
+  a = a || {}; b = b || {};
+  const out = {};
+  ["lessons", "tasks"].forEach((k) => {
+    out[k] = Object.assign({}, a[k] || {});
+    Object.keys(b[k] || {}).forEach((x) => { if (b[k][x]) out[k][x] = b[k][x]; });
+  });
+  out.fails = Object.assign({}, a.fails || {});
+  Object.keys(b.fails || {}).forEach((x) => { out.fails[x] = Math.max(Number(out.fails[x]) || 0, Number(b.fails[x]) || 0); });
+  out.quiz = Object.assign({}, a.quiz || {});
+  Object.keys(b.quiz || {}).forEach((x) => {
+    const p = out.quiz[x], q = b.quiz[x];
+    if (!p) { out.quiz[x] = q; return; }
+    const top = (Number(q.best) || 0) > (Number(p.best) || 0) ? q : p;
+    out.quiz[x] = Object.assign({}, top, {
+      best: Math.max(Number(p.best) || 0, Number(q.best) || 0),
+      attempts: Math.max(Number(p.attempts) || 0, Number(q.attempts) || 0),
+      passed: !!(p.passed || q.passed),
+    });
+  });
+  return out;
+}
+
+// → объединённый прогресс, если в журнале есть то, чего нет на этом устройстве (иначе null)
+function upsertStudent_(st, snap, progress, nEvents, now, reset) {
   const sh = sheet_(STUDENTS, ST_HEAD);
   const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((r) => r[0]) : [];
   const i = ids.indexOf(st.sid);
-  const s = snap || {};
+  let s = snap || {};
   const prev = i >= 0 ? sh.getRange(i + 2, 1, 1, ST_HEAD.length).getValues()[0] : null;
+  let merged = null;
+  if (progress && prev && prev[12] && !reset) {
+    const m = mergeProgress_(progress, safeParse_(prev[12], {}));
+    if (JSON.stringify(m) !== JSON.stringify(mergeProgress_(progress, {}))) {
+      merged = m;
+      s = {}; // снимок с этого устройства неполный — оставим прежние цифры, устройство пришлёт новые после объединения
+    }
+    progress = m;
+  }
   const row = [
     // PIN из таблицы главнее: его мог сбросить учитель, а старое устройство ученика помнит прежний
     st.sid, cut_(st.name, 80), cut_(st.cls, 20), prev && prev[3] ? "'" + prev[3] : st.pin ? "'" + st.pin : "",
@@ -88,6 +131,7 @@ function upsertStudent_(st, snap, progress, nEvents, now) {
   ];
   if (i >= 0) sh.getRange(i + 2, 1, 1, ST_HEAD.length).setValues([row]);
   else sh.appendRow(row);
+  return merged;
 }
 
 /* ---------- действия учителя (POST с паролем) ---------- */

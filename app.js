@@ -737,7 +737,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     });
     $("#resetProgress", el).onclick = (e) => {
       e.preventDefault();
-      if (confirm("Удалить весь прогресс, сохранённый код и результаты тестов?")) { Store.reset(); render(); toast("Прогресс сброшен"); }
+      if (confirm("Удалить весь прогресс, сохранённый код и результаты тестов?")) { Store.reset(); if (window.EPTrack && EPTrack.student) EPTrack.progressWasReset(); render(); toast("Прогресс сброшен"); }
     };
     return el;
   }
@@ -1252,6 +1252,29 @@ score = <span class="n">int</span>(<span class="n">input</span>())
           // код принятых решений из журнала — задачи откроются с решением ученика
           Object.entries(code || {}).forEach(([k, v]) => { if (!Store.data.code[k]) Store.data.code[k] = v; });
           Store.save(); render(); toast("Прогресс восстановлен");
+        },
+        // прогресс с другого устройства: добавляем решённое, ничего не удаляя; код решений — для задач, нерешённых здесь
+        onMerge: (p, code) => {
+          const d = Store.data; let changed = false;
+          Object.keys(p.tasks || {}).forEach((x) => { if (p.tasks[x] && !d.tasks[x] && code[x]) { d.code[x] = code[x]; } });
+          ["lessons", "tasks"].forEach((k) => Object.keys(p[k] || {}).forEach((x) => { if (p[k][x] && !d[k][x]) { d[k][x] = p[k][x]; changed = true; } }));
+          Object.keys(p.fails || {}).forEach((x) => { const v = Number(p.fails[x]) || 0; if (v > (d.fails[x] || 0)) { d.fails[x] = v; changed = true; } });
+          Object.keys(p.quiz || {}).forEach((x) => {
+            const q = p.quiz[x], c = d.quiz[x];
+            if (!c || (Number(q.best) || 0) > (Number(c.best) || 0) || (q.passed && !c.passed)) {
+              d.quiz[x] = Object.assign({}, c || {}, (Number(q.best) || 0) >= (Number((c || {}).best) || 0) ? q : {}, {
+                best: Math.max(Number(q.best) || 0, Number((c || {}).best) || 0), attempts: Math.max(Number(q.attempts) || 0, Number((c || {}).attempts) || 0),
+                passed: !!(q.passed || (c && c.passed)) });
+              changed = true;
+            }
+          });
+          if (changed) {
+            Store.save();
+            // не перерисовываем, пока ученик печатает код — обновится при следующем переходе
+            const typing = document.activeElement && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName);
+            if (!typing) render();
+            toast("Подтянут прогресс с другого устройства");
+          }
         },
         onLogout: () => { Store.reset(); try { localStorage.setItem(STORE_KEY, JSON.stringify(Store.data)); } catch (e) {} render(); },
         onLogin: () => render(),

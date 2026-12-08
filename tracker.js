@@ -9,6 +9,7 @@
   "use strict";
   const LS_ID = "ep.student.v1";
   const LS_Q = "ep.queue.v1";
+  const LS_RESET = "ep.progressReset.v1"; // ученик сбросил прогресс — журнал должен заменить, а не объединить
   const MAX_Q = 3000;
 
   const ls = {
@@ -36,7 +37,7 @@
   const T = {
     student: ls.get(LS_ID, null),
     queue: ls.get(LS_Q, []),
-    hooks: { snapshot: () => null, progress: () => null, onRestore: () => {} },
+    hooks: { snapshot: () => null, progress: () => null, onRestore: () => {}, onMerge: () => {} },
     sending: false,
     lastOpen: "",
     enabled() { return !!endpoint(); },
@@ -47,9 +48,15 @@
       setInterval(() => this.flush(), 15000);
       addEventListener("online", () => this.flush());
       addEventListener("pagehide", () => this.flush(true));
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") this.flush(true); });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") this.flush(true);
+        else this.pull(); // вернулись на вкладку — подтянем решённое на другом устройстве
+      });
+      addEventListener("focus", () => this.pull());
+      // пока вкладка открыта, раз в 2 минуты проверяем, не решил ли ученик что-то на другом устройстве
+      setInterval(() => { if (document.visibilityState === "visible") this.pull(); }, 120000);
       if (!this.student) this.showGate();
-      else this.flush();
+      else this.pull();
     },
 
     log(ev) {
@@ -71,7 +78,8 @@
     },
 
     payload(events) {
-      return JSON.stringify({ student: this.student, events, snapshot: this.hooks.snapshot(), progress: this.hooks.progress() });
+      return JSON.stringify({ student: this.student, events, snapshot: this.hooks.snapshot(), progress: this.hooks.progress(),
+        progressReset: ls.get(LS_RESET, false) || undefined });
     },
 
     async flush(beacon) {
@@ -91,13 +99,24 @@
         const r = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" });
         const j = await r.json().catch(() => ({ ok: r.ok }));
         if (j.ok && j.deleted) { this.accountDeleted(); return; }
-        if (j.ok) { this.drop(batch.length); this._dirtySnap = false; }
+        if (j.ok) {
+          this.drop(batch.length); this._dirtySnap = false; ls.del(LS_RESET);
+          // на другом устройстве ученик решил больше — добавим к прогрессу здесь (вместе с кодом решений)
+          if (j.progress) { this.hooks.onMerge(j.progress, j.code || {}); this.markSnapshot(); setTimeout(() => this.flush(), 1500); }
+        }
       } catch (e) { /* нет связи — попробуем позже */ }
       this.sending = false;
       if (this.queue.length) setTimeout(() => this.flush(), 2000);
     },
     drop(n) { this.queue = this.queue.slice(n); ls.set(LS_Q, this.queue); },
     markSnapshot() { this._dirtySnap = true; },
+    pull() {
+      if (!this.student || this.sending || Date.now() - (this._lastPull || 0) < 10000) return;
+      this._lastPull = Date.now();
+      this.markSnapshot(); this.flush();
+    },
+    // ученик сам сбросил прогресс: следующая отправка заменит прогресс в журнале, а не объединит
+    progressWasReset() { ls.set(LS_RESET, true); this.markSnapshot(); this.flush(); },
 
     /* ---------- окно входа ---------- */
     showGate(mode, notice) {
