@@ -66,13 +66,13 @@
   function moduleProgress(m) {
     if (!isReady(m)) return { done: 0, total: 0, pct: 0, complete: false };
     const L = m.lessons.filter((l) => Store.data.lessons[`${m.id}.${l.id}`]).length;
-    const main = m.tasks.filter((t) => !t.extra);
+    const main = m.tasks.filter((t) => !t.extra && !t.x2);
     const T = main.filter((t) => Store.data.tasks[`${m.id}.${t.id}`]).length;
     const X = m.tasks.filter((t) => t.extra && Store.data.tasks[`${m.id}.${t.id}`]).length;
     const q = Store.data.quiz[m.id];
     const Q = q && q.passed ? 1 : 0;
     // Дополнительные задачи (отработка) обязательны: входят в зачёт модуля
-    const extraTotal = m.tasks.length - main.length;
+    const extraTotal = m.tasks.filter((t) => t.extra).length;
     const total = m.lessons.length + main.length + extraTotal + 1;
     const done = L + T + X + Q;
     return { L, T, Q, X, mainTotal: main.length, extraTotal, done, total, pct: Math.round((done / total) * 100), complete: done === total, quiz: q };
@@ -88,6 +88,15 @@
     });
     return { done, total, lessons, tasks, quizzes, extraSolved, extraTotal, pct: total ? Math.round((done / total) * 100) : 0 };
   }
+
+  // «Отработка 2.0»: задачи повышенного уровня (x2: true), бонус — в зачёт модуля не входят
+  function x2Info(m) {
+    const idx = m.tasks.map((t, k) => (t.x2 ? k : -1)).filter((k) => k >= 0);
+    const solved = idx.filter((k) => Store.data.tasks[`${m.id}.${m.tasks[k].id}`]).length;
+    const next = idx.find((k) => !Store.data.tasks[`${m.id}.${m.tasks[k].id}`]);
+    return { count: idx.length, solved, first: idx[0], next: next ?? idx[0] };
+  }
+  const mainCount = (m) => m.tasks.filter((t) => !t.extra && !t.x2).length;
 
   // Дополнительные задачи модуля: сколько всего, сколько решено, индекс первой нерешённой
   function extraInfo(m) {
@@ -677,6 +686,9 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       <h2 id="practice">➕ Отработка: дополнительные задачи</h2>
       <p class="muted">В каждом модуле — 20 и больше задач для тренировки сверх основных. <b>Они обязательны:</b> модуль засчитывается, только когда решены и основные задачи, и все задачи отработки.</p>
       <div class="grid-mods" id="extraGrid"></div>
+      <h2 id="practice2">⚡ Отработка 2.0: задачи повышенного уровня</h2>
+      <p class="muted">Комбинированные задачи с модуля 3 и до конца курса: циклы вместе со строками, списками, функциями и так далее. Это задания для тех, кто хочет больше, — <b>в зачёт модуля они не входят</b>.</p>
+      <div class="grid-mods" id="x2Grid"></div>
       <h2>Как устроен каждый модуль</h2>
       <div class="grid-mods">
         <div class="card how-card"><h3>1. Теория</h3><p class="muted small">Короткие уроки с примерами. Любой пример можно выполнить прямо на странице или отправить в песочницу.</p></div>
@@ -687,6 +699,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     </div>`);
     const grid = $("#modGrid", el);
     const extraGrid = $("#extraGrid", el);
+    const x2Grid = $("#x2Grid", el);
     COURSE.modules.forEach((m, i) => {
       const p = moduleProgress(m);
       const ex = extraInfo(m);
@@ -710,6 +723,17 @@ score = <span class="n">int</span>(<span class="n">input</span>())
           <div class="bar"><span style="width:${pct}%"></span></div>
         </a>`));
       }
+      const x2 = x2Info(m);
+      if (x2.count) {
+        x2Grid.appendChild(h(`<a class="card mod-card x2-card" href="#/m/${m.id}/tasks/${x2.next}">
+          <div class="top"><span class="icon">⚡</span><span class="badge ${x2.solved === x2.count ? "ok" : ""}">${x2.solved}/${x2.count}</span></div>
+          <span class="ep-label">Модуль ${i + 1}</span>
+          <h3>${esc(m.title)}</h3>
+          <p>${x2.count} комбинированных задач повышенного уровня.</p>
+          <span class="btn btn-primary btn-sm" style="align-self:flex-start">${x2.solved ? "Продолжить" : "Попробовать"} →</span>
+          <div class="bar"><span style="width:${Math.round((x2.solved / x2.count) * 100)}%"></span></div>
+        </a>`));
+      }
     });
     $("#resetProgress", el).onclick = (e) => {
       e.preventDefault();
@@ -722,7 +746,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     for (const m of COURSE.modules.filter(isReady)) {
       const li = m.lessons.findIndex((l) => !Store.data.lessons[`${m.id}.${l.id}`]);
       if (li >= 0) return { href: `#/m/${m.id}/theory/${li}`, label: m.lessons[li].title };
-      const ti = m.tasks.findIndex((t) => !t.extra && !Store.data.tasks[`${m.id}.${t.id}`]);
+      const ti = m.tasks.findIndex((t) => !t.extra && !t.x2 && !Store.data.tasks[`${m.id}.${t.id}`]);
       if (ti >= 0) return { href: `#/m/${m.id}/tasks/${ti}`, label: m.tasks[ti].title };
       if (!(Store.data.quiz[m.id] || {}).passed) return { href: `#/m/${m.id}/quiz`, label: `Тест: ${m.title}` };
     }
@@ -734,14 +758,16 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     const p = moduleProgress(m);
     const q = p.quiz;
     const ex = extraInfo(m);
+    const x2 = x2Info(m);
     return h(`<div>
       <div class="crumbs"><a href="#/">Курс</a> / Модуль ${idx}</div>
       <div class="page-head"><h1>${m.icon || ""} ${esc(m.title)}</h1>
         <div style="min-width:200px"><div class="small muted" style="margin-bottom:4px">Прогресс модуля: <b>${p.pct}%</b></div><div class="bar ${p.complete ? "ok" : ""}"><span style="width:${p.pct}%"></span></div></div></div>
       <nav class="tabs">
         <a class="tab ${tab === "theory" ? "active" : ""}" href="#/m/${m.id}/theory/0">📖 Теория <span class="count">${p.L}/${m.lessons.length}</span></a>
-        ${m.tasks.length ? `<a class="tab ${tab === "tasks" ? "active" : ""}" href="#/m/${m.id}/tasks/0">💻 Практика <span class="count">${p.T}/${p.mainTotal}</span></a>` : ""}
+        ${p.mainTotal ? `<a class="tab ${tab === "tasks" ? "active" : ""}" href="#/m/${m.id}/tasks/0">💻 Практика <span class="count">${p.T}/${p.mainTotal}</span></a>` : ""}
         ${ex.count ? `<a class="tab ${tab === "extra" ? "active" : ""}" href="#/m/${m.id}/tasks/${ex.next}">➕ Отработка <span class="count">${ex.solved}/${ex.count}</span></a>` : ""}
+        ${x2.count ? `<a class="tab tab-x2 ${tab === "x2" ? "active" : ""}" href="#/m/${m.id}/tasks/${x2.next}">⚡ 2.0 <span class="count">${x2.solved}/${x2.count}</span></a>` : ""}
         <a class="tab ${tab === "quiz" ? "active" : ""}" href="#/m/${m.id}/quiz">📝 Тест ${q ? `<span class="count">${q.best}%</span>` : ""}</a>
       </nav></div>`);
   }
@@ -781,7 +807,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       const firstTime = !Store.data.lessons[key];
       Store.data.lessons[key] = true; Store.save();
       if (firstTime && window.EPTrack) EPTrack.log({ type: "lesson", module: m.id, item: lesson.id, title: lesson.title });
-      location.hash = last ? (m.tasks.length ? `#/m/${m.id}/tasks/0` : `#/m/${m.id}/quiz`) : `#/m/${m.id}/theory/${n + 1}`;
+      location.hash = last ? (mainCount(m) ? `#/m/${m.id}/tasks/0` : `#/m/${m.id}/quiz`) : `#/m/${m.id}/theory/${n + 1}`;
     };
     art.appendChild(foot);
     el.appendChild(art);
@@ -795,38 +821,41 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     const task = m.tasks[n];
     const key = `${m.id}.${task.id}`;
     const el = h(`<div class="container"></div>`);
-    el.appendChild(moduleHeader(m, task.extra ? "extra" : "tasks"));
+    el.appendChild(moduleHeader(m, task.x2 ? "x2" : task.extra ? "extra" : "tasks"));
 
     const list = h(`<div class="task-list"></div>`);
     const extraList = h(`<div class="task-list"></div>`);
-    let mainNo = 0, extraNo = 0;
-    const lastSection = { main: null, extra: null };
+    const x2List = h(`<div class="task-list"></div>`);
+    let mainNo = 0, extraNo = 0, x2No = 0;
+    const lastSection = { main: null, extra: null, x2: null };
     m.tasks.forEach((t, k) => {
       const solved = Store.data.tasks[`${m.id}.${t.id}`];
-      const label = t.extra ? `Доп. ${++extraNo}` : `Задача ${++mainNo}`;
-      const kind = t.extra ? "extra" : "main";
-      // необязательное поле section: задачи группируются под заголовками разделов
-      if (t.section && t.section !== lastSection[kind]) {
-        (t.extra ? extraList : list).appendChild(h(`<div class="task-section">${esc(t.section)}</div>`));
+      const label = t.x2 ? `2.0 · ${++x2No}` : t.extra ? `Доп. ${++extraNo}` : `Задача ${++mainNo}`;
+      const kind = t.x2 ? "x2" : t.extra ? "extra" : "main";
+      const target = t.x2 ? x2List : t.extra ? extraList : list;
+      // необязательное поле section: задачи группируются под заголовками разделов (у 2.0 — свой заголовок блока)
+      if (t.section && !t.x2 && t.section !== lastSection[kind]) {
+        target.appendChild(h(`<div class="task-section">${esc(t.section)}</div>`));
         lastSection[kind] = t.section;
       }
-      (t.extra ? extraList : list).appendChild(h(`<a class="task-item ${k === n ? "active" : ""}" href="#/m/${m.id}/tasks/${k}">
+      target.appendChild(h(`<a class="task-item ${k === n ? "active" : ""}" href="#/m/${m.id}/tasks/${k}">
         <span class="check ${solved ? "on" : ""}"></span><span class="t-title">${label}. ${esc(t.title)}</span>
         <span class="level ${LEVEL_CLASS[t.level] || "l1"}">${esc(t.level)}</span></a>`));
     });
     // Компактный выбор задачи для телефона: вместо длинного списка — выпадающий список и стрелки
     {
-      let mi = 0, xi = 0;
+      let mi = 0, xi = 0, zi = 0;
       const opt = (t, k) => {
-        const lbl = t.extra ? `Доп. ${++xi}` : `Задача ${++mi}`;
+        const lbl = t.x2 ? `2.0 · ${++zi}` : t.extra ? `Доп. ${++xi}` : `Задача ${++mi}`;
         const ok = Store.data.tasks[`${m.id}.${t.id}`] ? "✓ " : "";
         return `<option value="${k}" ${k === n ? "selected" : ""}>${ok}${lbl}. ${esc(t.title)}</option>`;
       };
-      const mains = m.tasks.map((t, k) => (t.extra ? "" : opt(t, k))).join("");
+      const mains = m.tasks.map((t, k) => (t.extra || t.x2 ? "" : opt(t, k))).join("");
       const extras = m.tasks.map((t, k) => (t.extra ? opt(t, k) : "")).join("");
+      const x2s = m.tasks.map((t, k) => (t.x2 ? opt(t, k) : "")).join("");
       const picker = h(`<div class="task-picker">
         <a class="btn btn-ghost btn-sm" aria-label="Предыдущая задача" ${n > 0 ? `href="#/m/${m.id}/tasks/${n - 1}"` : `aria-disabled="true"`}>←</a>
-        <select aria-label="Выбор задачи">${extras ? `<optgroup label="Основные">${mains}</optgroup><optgroup label="Отработка (обязательно)">${extras}</optgroup>` : mains}</select>
+        <select aria-label="Выбор задачи">${mains ? `<optgroup label="Основные">${mains}</optgroup>` : ""}${extras ? `<optgroup label="Отработка (обязательно)">${extras}</optgroup>` : ""}${x2s ? `<optgroup label="Отработка 2.0 (повышенный уровень)">${x2s}</optgroup>` : ""}</select>
         <a class="btn btn-ghost btn-sm" aria-label="Следующая задача" ${n < m.tasks.length - 1 ? `href="#/m/${m.id}/tasks/${n + 1}"` : `aria-disabled="true"`}>→</a>
       </div>`);
       $("select", picker).onchange = (e) => { location.hash = `#/m/${m.id}/tasks/${e.target.value}`; };
@@ -838,6 +867,13 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       const det = h(`<details class="extra-tasks" open><summary>➕ Задачи для отработки <span class="count">${p.X}/${extraNo}</span>
         <span class="small muted">— обязательны для зачёта модуля</span></summary></details>`);
       det.appendChild(extraList);
+      el.appendChild(det);
+    }
+    if (x2No) {
+      const x2 = x2Info(m);
+      const det = h(`<details class="extra-tasks x2-tasks" ${task.x2 || !extraNo ? "open" : ""}><summary>⚡ Отработка 2.0 <span class="count">${x2.solved}/${x2No}</span>
+        <span class="small muted">— комбинированные задачи повышенного уровня, по желанию</span></summary></details>`);
+      det.appendChild(x2List);
       el.appendChild(det);
     }
 
@@ -922,7 +958,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       const all = passed === results.length;
       if (window.EPTrack) {
         const fb = results.find((r) => !r.pass);
-        EPTrack.log({ type: "check", module: m.id, item: task.id, title: (task.extra ? "Отработка: " : "") + task.title, ok: all,
+        EPTrack.log({ type: "check", module: m.id, item: task.id, title: (task.x2 ? "Отработка 2.0: " : task.extra ? "Отработка: " : "") + task.title, ok: all,
           // «2 из 5», а не «2/5»: Google-таблица превращает дробь в дату
           score: `${passed} из ${results.length}`, detail: fb ? `Тест №${fb.index + 1}${fb.test.hidden ? " (скрытый)" : ""}: ${fb.reason}` : "", code });
       }
@@ -1118,9 +1154,11 @@ score = <span class="n">int</span>(<span class="n">input</span>())
         const items = h(`<div class="mod-items"></div>`);
         const lessonsDone = p.L === m.lessons.length, tasksDone = p.T === p.mainTotal;
         items.appendChild(h(`<a class="${route.tab === "theory" ? "active" : ""}" href="#/m/${m.id}/theory/0"><span class="check ${lessonsDone ? "on" : ""}"></span>Теория (${p.L}/${m.lessons.length})</a>`));
-        if (m.tasks.length) items.appendChild(h(`<a class="${route.tab === "tasks" ? "active" : ""}" href="#/m/${m.id}/tasks/0"><span class="check ${tasksDone ? "on" : ""}"></span>Практика (${p.T}/${p.mainTotal})</a>`));
+        if (p.mainTotal) items.appendChild(h(`<a class="${route.tab === "tasks" ? "active" : ""}" href="#/m/${m.id}/tasks/0"><span class="check ${tasksDone ? "on" : ""}"></span>Практика (${p.T}/${p.mainTotal})</a>`));
         const ex = extraInfo(m);
         if (ex.count) items.appendChild(h(`<a href="#/m/${m.id}/tasks/${ex.next}"><span class="check ${ex.solved === ex.count ? "on" : ""}"></span>➕ Отработка (${ex.solved}/${ex.count})</a>`));
+        const x2 = x2Info(m);
+        if (x2.count) items.appendChild(h(`<a href="#/m/${m.id}/tasks/${x2.next}"><span class="check ${x2.solved === x2.count ? "on" : ""}"></span>⚡ Отработка 2.0 (${x2.solved}/${x2.count})</a>`));
         items.appendChild(h(`<a class="${route.tab === "quiz" ? "active" : ""}" href="#/m/${m.id}/quiz"><span class="check ${p.Q ? "on" : ""}"></span>Тест${p.quiz ? ` (${p.quiz.best}%)` : ""}</a>`));
         node.appendChild(items);
       }

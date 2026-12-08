@@ -691,3 +691,9 @@ details.t-quiz { margin-bottom: 12px; }
 /* окно ученика: вкладки «Регистрация / Вход» на всю ширину */
 .ep-gate-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 2px; }
 .ep-gate-tabs .lesson-pill { justify-content: center; text-align: center; padding: 10px 8px; font-size: 15px; font-weight: 700; }
+
+/* «Отработка 2.0» */
+.x2-card { border: 2px solid var(--brand-pink); }
+.x2-card .badge.ok { background: var(--brand-lime); }
+.tab-x2 { border-color: var(--brand-pink); }
+.x2-tasks > summary { color: var(--brand-pink); }
