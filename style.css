@@ -697,3 +697,18 @@ details.t-quiz { margin-bottom: 12px; }
 .x2-card .badge.ok { background: var(--brand-lime); }
 .tab-x2 { border-color: var(--brand-pink); }
 .x2-tasks > summary { color: var(--brand-pink); }
+
+/* Анализ самостоятельности ученика */
+.t-verdict { padding: 12px 14px; border-radius: 14px; border: 2px solid var(--border); }
+.t-verdict.good { border-color: #2e9e5b; background: rgba(46, 158, 91, .08); }
+.t-verdict.warn { border-color: #e0a100; background: rgba(224, 161, 0, .10); }
+.t-verdict.bad { border-color: #d64545; background: rgba(214, 69, 69, .08); }
+.t-verdict .small { margin-top: 4px; }
+.t-bar3 { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--border); }
+.t-bar3 .good { background: #2e9e5b; } .t-bar3 .warn { background: #e0a100; } .t-bar3 .bad { background: #d64545; }
+.t-flags { display: flex; flex-direction: column; gap: 6px; }
+.t-flag { display: flex; flex-direction: column; gap: 2px; text-align: left; width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.t-flag:hover { border-color: var(--brand-pink); }
+.t-flag.bad { border-left: 4px solid #d64545; } .t-flag.warn { border-left: 4px solid #e0a100; }
+.t-flag-title { font-weight: 600; }
+.t-stat-bad b { color: #d64545; }

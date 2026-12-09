@@ -50,7 +50,7 @@
   /* ========== 2. Хранилище прогресса ========== */
   const STORE_KEY = "pystart.progress.v1";
   const Store = {
-    data: { lessons: {}, tasks: {}, code: {}, quiz: {}, fails: {}, sandbox: "" },
+    data: { lessons: {}, tasks: {}, code: {}, quiz: {}, fails: {}, sandbox: "", meta: {} },
     load() {
       try {
         const raw = localStorage.getItem(STORE_KEY);
@@ -60,7 +60,7 @@
     save: debounce(function () {
       try { localStorage.setItem(STORE_KEY, JSON.stringify(Store.data)); } catch (e) {}
     }, 250),
-    reset() { this.data = { lessons: {}, tasks: {}, code: {}, quiz: {}, fails: {}, sandbox: "" }; this.save(); },
+    reset() { this.data = { lessons: {}, tasks: {}, code: {}, quiz: {}, fails: {}, sandbox: "", meta: {} }; this.save(); },
   };
 
   function moduleProgress(m) {
@@ -369,7 +369,7 @@ def _pystart_exec(code, stdin, extra, echo):
     return [files, t.input || ""].filter(Boolean).join("\n") || "(пусто)";
   }
 
-  function buildIDE({ code, onChange, extraButtons = [], fileName = "main.py", stdin = "", files = null }) {
+  function buildIDE({ code, onChange, onRunHook, extraButtons = [], fileName = "main.py", stdin = "", files = null }) {
     const root = h(`
       <div class="ide">
         <div class="ide-editor">
@@ -397,6 +397,7 @@ def _pystart_exec(code, stdin, extra, echo):
     const stdinEl = $(".stdin", root);
     stdinEl.value = stdin;
     const run = async () => {
+      if (onRunHook) onRunHook();
       const src = cm.getValue();
       if (/\binput\s*\(/.test(src) && !stdinEl.value.trim() && !files) {
         con.innerHTML = '<span class="hint">💡 Программа использует input(). Впишите входные данные в поле «Ввод (stdin)» — по одной строке на каждый вызов input().</span>\n';
@@ -905,7 +906,34 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       stdin: examples[0] ? examples[0].input || "" : "",
       files: examples[0] && examples[0].files,
       extraButtons: [checkBtn, resetBtn],
+      onRunHook: () => { meta.runs++; Store.save(); },
     });
+    // ---------- как ученик пишет решение: для анализа самостоятельности в журнале учителя ----------
+    // typed — набрано с клавиатуры, pasted — вставлено, maxPaste — самая большая вставка,
+    // away — сколько раз уходил с вкладки, awayPaste — самая большая вставка в первую минуту после возвращения,
+    // active — секунд активного набора, runs — запусков программы
+    if (!Store.data.meta) Store.data.meta = {};
+    const meta = Store.data.meta[key] = Object.assign({ typed: 0, pasted: 0, maxPaste: 0, away: 0, awayMs: 0, awayPaste: 0, active: 0, runs: 0 }, Store.data.meta[key]);
+    let lastEdit = 0, backAt = 0, leftAt = 0;
+    ide.cm.on("change", (cm, ch) => {
+      const n = ch.text.join("\n").length;
+      const now = Date.now();
+      if (ch.origin === "paste" || ch.origin === "drop") {
+        meta.pasted += n; meta.maxPaste = Math.max(meta.maxPaste, n);
+        if (backAt && now - backAt < 60000) meta.awayPaste = Math.max(meta.awayPaste, n);
+      } else if (ch.origin === "+input" || ch.origin === "*compose") {
+        meta.typed += n;
+        if (lastEdit && now - lastEdit < 30000) meta.active += (now - lastEdit) / 1000;
+        lastEdit = now;
+      }
+      Store.save();
+    });
+    const onVis = () => {
+      if (!document.body.contains(ide.root)) { document.removeEventListener("visibilitychange", onVis); return; }
+      if (document.visibilityState === "hidden") leftAt = Date.now();
+      else if (leftAt) { meta.away++; meta.awayMs += Date.now() - leftAt; backAt = Date.now(); leftAt = 0; Store.save(); }
+    };
+    document.addEventListener("visibilitychange", onVis);
     if (examples[0] && examples[0].files) {
       card.appendChild(h(`<p class="small muted">При запуске кнопкой «Запустить» рядом с программой создаются файлы из первого примера: ${Object.keys(examples[0].files).map((n) => `<code>${esc(n)}</code>`).join(", ")}. При проверке — файлы каждого теста.</p>`));
     }
@@ -960,7 +988,10 @@ score = <span class="n">int</span>(<span class="n">input</span>())
         const fb = results.find((r) => !r.pass);
         EPTrack.log({ type: "check", module: m.id, item: task.id, title: (task.x2 ? "Отработка 2.0: " : task.extra ? "Отработка: " : "") + task.title, ok: all,
           // «2 из 5», а не «2/5»: Google-таблица превращает дробь в дату
-          score: `${passed} из ${results.length}`, detail: fb ? `Тест №${fb.index + 1}${fb.test.hidden ? " (скрытый)" : ""}: ${fb.reason}` : "", code });
+          score: `${passed} из ${results.length}`,
+          detail: (fb ? `Тест №${fb.index + 1}${fb.test.hidden ? " (скрытый)" : ""}: ${fb.reason}` : "") +
+            ` ⟦${JSON.stringify({ t: meta.typed, p: meta.pasted, mp: meta.maxPaste, a: meta.away, as: Math.round(meta.awayMs / 1000), ap: meta.awayPaste, ac: Math.round(meta.active), r: meta.runs, sv: (Store.data.fails[key] || 0) >= 3 ? 1 : 0 })}⟧`,
+          code });
       }
       box.className = "verdict " + (all ? "ok" : "bad");
       if (all) {

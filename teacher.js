@@ -152,7 +152,7 @@
       <div class="tl-body">
         ${withName ? `<div class="tl-who"><a href="#/teacher/${encodeURIComponent(e.sid)}"><b>${esc(e.name)}</b></a> <span class="tl-cls">${esc(e.cls)}</span></div>` : ""}
         <div class="tl-what"><span class="tl-ic">${ic}</span> ${what}${e.times > 1 ? ` <span class="tl-times">× ${e.times} ${e.times < 5 ? "попытки" : "попыток"}</span>` : ""}</div>
-        <div class="tl-meta">${e.module ? esc(modTitle(C, e.module)) : label}${e.detail ? ` · ${esc(e.detail)}` : ""}</div>
+        <div class="tl-meta">${e.module ? esc(modTitle(C, e.module)) : label}${cleanDetail(e.detail) ? ` · ${esc(cleanDetail(e.detail))}` : ""}</div>
       </div>
       <span class="tl-res">${resultBadge(e)}</span></div>`;
   }
@@ -341,6 +341,12 @@
       <div class="stat"><b>${tries}</b><span>проверок решений${tries ? `, успешных ${Math.round(checks.filter((e) => ok(e.ok)).length / tries * 100)}%` : ""}</span></div>
       <div class="stat"><b>${s.quizzes}</b><span>тестов сдано</span></div></div>`));
 
+    body.appendChild(analysisCard(C, checks, events, (key) => {
+      show("tasks");
+      const d = pane.querySelector(`details[data-key="${CSS.escape(key)}"]`);
+      if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    }));
+
     const mods = h(`<div class="card" style="margin-bottom:14px"><h2 style="margin-top:0">По модулям</h2><div class="t-mods"></div></div>`);
     C.modules.filter((m) => m.status !== "soon").forEach((m) => {
       const v = s.mods && s.mods[m.id] != null ? Number(s.mods[m.id]) : 0;
@@ -375,6 +381,177 @@
     show(state.studentTab || "tasks");
   }
 
+
+  /* ---------- анализ самостоятельности: как ученик решает задачи ---------- */
+  // в detail проверки сайт дописывает ⟦{…}⟧ — как набирался код (см. app.js)
+  function parseMeta(detail) {
+    const s = String(detail || "");
+    const m = s.match(/\s*⟦(\{.*\})⟧\s*$/);
+    if (!m) return { text: s, meta: null };
+    let meta = null;
+    try { meta = JSON.parse(m[1]); } catch (e) {}
+    return { text: s.slice(0, m.index), meta };
+  }
+  const cleanDetail = (d) => parseMeta(d).text;
+  const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
+  const times = (n) => plural(n, "раз", "раза", "раз");
+  const tries = (n) => plural(n, "попытка", "попытки", "попыток");
+
+  const codeNorm = (c) => String(c || "").split("\n").map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean).join("\n").replace(/\s+/g, " ").replace(/'/g, '"');
+  const codeLines = (c) => String(c || "").split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).length;
+  function similar(a, b) {   // доля общих строк
+    const A = new Set(String(a || "").split("\n").map((l) => l.trim()).filter(Boolean));
+    const B = new Set(String(b || "").split("\n").map((l) => l.trim()).filter(Boolean));
+    if (!A.size || !B.size) return 0;
+    let n = 0; A.forEach((x) => { if (B.has(x)) n++; });
+    return n / Math.max(A.size, B.size);
+  }
+
+  // приёмы, которые в курсе появляются не сразу: если ученик пользуется ими раньше — повод спросить, откуда он их знает
+  const FEATURES = [
+    ["функции def", /\bdef\s+\w+\s*\(/],
+    ["lambda", /\blambda\b/],
+    ["генератор списка [… for …]", /[\[{]\s*[^\]\n]+\bfor\b[^\]\n]+\bin\b/],
+    ["try / except", /\btry\s*:/],
+    ["словари / множества", /\bdict\s*\(|\bset\s*\(|=\s*\{\s*\}|=\s*\{\s*["'\w]+\s*:/],
+    ["enumerate", /\benumerate\s*\(/],
+    ["zip", /\bzip\s*\(/],
+    ["map / filter", /\b(map|filter)\s*\(\s*(lambda|\w+\s*,)/],
+    ["sorted(…, key=…)", /\bkey\s*=/],
+    ["with open", /\bwith\s+open\b/],
+    ["import модулей", /\bimport\s+[a-z_]+|\bfrom\s+[a-z_]+\s+import\b/],
+    ["аннотации типов", /def\s+\w+\s*\([^)]*:\s*(int|str|float|list|dict)\b|\)\s*->\s*\w+/],
+    ["if __name__ == …", /__name__/],
+    ["class", /\bclass\s+\w+\s*[:(]/],
+    ["yield", /\byield\b/],
+  ];
+  const AI_STYLE = [
+    ["документирующие строки \"\"\"…\"\"\"", /^\s*("{3}|'{3})/m],
+    ["комментарии на английском", /#\s*[A-Za-z][a-z]+(\s+[a-z]+){2,}/],
+    ["функция main()", /def\s+main\s*\(/],
+  ];
+  let featCache = null;
+  function featureStart(C) {   // номер модуля, где приём впервые встречается в курсе (теория, задачи, тесты)
+    if (featCache) return featCache;
+    featCache = {};
+    C.modules.forEach((m, i) => {
+      const own = Object.assign({}, m); own.tasks = (m.tasks || []).filter((t) => !t.x2);
+      let txt = "";
+      try { txt = JSON.stringify(own); } catch (e) {}
+      txt = txt.replace(/\\n/g, "\n").replace(/\\"/g, '"') + "\n" + own.tasks.map((t) => [t.solution, t.starter].join("\n")).join("\n");
+      FEATURES.forEach(([name, re]) => { if (featCache[name] == null && re.test(txt)) featCache[name] = i; });
+    });
+    return featCache;
+  }
+
+  function analyzeStudent(C, checks, events) {
+    const fs = featureStart(C);
+    const midx = (id) => C.modules.findIndex((m) => m.id === id);
+    const findTask = (mid, id) => { const m = C.modules.find((x) => x.id === mid); return m ? m.tasks.find((t) => t.id === id) : null; };
+    // первые открытия задач (item «tasks/N»)
+    const opened = {};
+    events.filter((e) => e.type === "open" && /^tasks\/\d+$/.test(e.item)).forEach((e) => {
+      const m = C.modules.find((x) => x.id === e.module);
+      const t = m && m.tasks[Number(e.item.split("/")[1])];
+      if (!t) return;
+      const k = m.id + "." + t.id, ts = new Date(e.ts || e.at).getTime();
+      if (!opened[k] || ts < opened[k]) opened[k] = ts;
+    });
+    const byTask = new Map();
+    [...checks].reverse().forEach((e) => {   // от старых к новым
+      const k = e.module + "." + e.item;
+      if (!byTask.has(k)) byTask.set(k, { key: k, module: e.module, item: e.item, title: e.title, list: [] });
+      byTask.get(k).list.push(e);
+    });
+    const tasks = [];
+    byTask.forEach((t) => {
+      const firstOk = t.list.findIndex((e) => ok(e.ok));
+      if (firstOk < 0) return;
+      const win = t.list[firstOk];
+      const attempts = firstOk + 1;
+      const code = String(win.code || "");
+      const len = code.replace(/\s+/g, "").length;
+      const lines = codeLines(code);
+      const meta = parseMeta(win.detail).meta;
+      const task = findTask(t.module, t.item);
+      const mi = midx(t.module);
+      const flags = [], good = [];
+      let strong = 0;
+      if (meta) {
+        if (meta.ap >= 60) { flags.push(`ушёл с вкладки и сразу после возвращения вставил код (${meta.ap} символов)`); strong += 2; }
+        else if (meta.mp >= 60 && meta.mp >= len * 0.5) { flags.push(`решение вставлено целиком (${meta.mp} символов за раз)`); strong += 2; }
+        else if (meta.p > meta.t && meta.p >= 40) { flags.push("вставлено больше, чем набрано вручную"); strong += 1; }
+        if (meta.a >= 1 && meta.as >= 20 && attempts === 1 && !(meta.ap >= 60)) flags.push(`уходил с вкладки ${meta.a} ${times(meta.a)} (${Math.round(meta.as / 60) || "<1"} мин)`);
+        if (meta.t >= len * 0.7 && !meta.mp) good.push("набирал вручную");
+        if (meta.r >= 2) good.push(`запускал программу ${meta.r} ${times(meta.r)}`);
+      } else if (opened[t.key]) {
+        const sec = (new Date(win.ts || win.at).getTime() - opened[t.key]) / 1000;
+        if (sec > 0 && attempts === 1 && lines >= 8 && sec < lines * 6) { flags.push(`${lines} строк кода с первой попытки за ${Math.round(sec)} сек`); strong += 1; }
+      }
+      if (task && task.solution && lines >= 5 && codeNorm(code) === codeNorm(task.solution)) {
+        if (meta && meta.sv) flags.push("переписал эталонное решение (оно открылось после 3 ошибок)");
+        else { flags.push("код слово в слово совпадает с эталонным решением"); strong += 1; }
+      }
+      const early = FEATURES.filter(([name, re]) => re.test(code) && (fs[name] == null || fs[name] > mi)).map(([n]) => n);
+      if (early.length) { flags.push("использует то, чего в курсе ещё не было: " + early.join(", ")); strong += early.length >= 2 ? 2 : 1; }
+      const style = AI_STYLE.filter(([, re]) => re.test(code)).map(([n]) => n);
+      if (style.length) { flags.push("стиль, типичный для ИИ: " + style.join(", ")); strong += 1; }
+      if (attempts >= 2) {
+        const steps = t.list.slice(0, firstOk + 1);
+        let gradual = 0;
+        for (let i = 1; i < steps.length; i++) if (similar(steps[i - 1].code, steps[i].code) >= 0.5) gradual++;
+        good.push(gradual >= Math.ceil((steps.length - 1) / 2) ? `исправлял ошибки постепенно (${attempts} ${tries(attempts)})` : `${attempts} ${tries(attempts)}`);
+        if (strong) strong -= 1;   // попытки с постепенными правками — довод в пользу самостоятельности
+      }
+      const level = strong >= 2 ? "bad" : strong === 1 || flags.length ? "warn" : "good";
+      tasks.push({ key: t.key, title: t.title, module: t.module, attempts, lines, flags, good, level, ts: win.ts || win.at });
+    });
+    const n = tasks.length;
+    const multi = tasks.filter((t) => t.attempts >= 2).length;
+    const firstTry = n - multi;
+    const totalAttempts = tasks.reduce((a, t) => a + t.attempts, 0);
+    const bad = tasks.filter((t) => t.level === "bad"), warn = tasks.filter((t) => t.level === "warn");
+    const metaN = checks.filter((e) => parseMeta(e.detail).meta).length;
+    return { tasks, n, multi, firstTry, avg: n ? totalAttempts / n : 0, bad, warn, metaN };
+  }
+
+  function analysisCard(C, checks, events, openTask) {
+    const a = analyzeStudent(C, checks, events);
+    const card = h(`<div class="card t-anal" style="margin-bottom:14px"><h2 style="margin-top:0">🧠 Анализ: как ученик решает задачи</h2></div>`);
+    if (!a.n) { card.appendChild(h(`<p class="muted" style="margin:0">Пока нет решённых задач — анализировать нечего.</p>`)); return card; }
+    const badShare = a.bad.length / a.n, warnShare = (a.bad.length + a.warn.length) / a.n;
+    const verdict = badShare >= 0.25 ? ["bad", "🔴 Много признаков готовых решений", "Похоже, значительная часть решений получена не самостоятельно (ИИ, интернет или чужой код). Попросите ученика объяснить своё решение вслух или решить похожую задачу при вас."]
+      : badShare >= 0.08 || warnShare >= 0.3 ? ["warn", "🟡 Есть задачи, которые стоит обсудить", "В основном решает сам, но по некоторым задачам есть вопросы — посмотрите их ниже."]
+      : ["good", "🟢 Похоже, решает сам", a.multi / a.n >= 0.2 ? "Ученик ошибается, исправляет и доводит решения до конца — так выглядит самостоятельная работа."
+        : "Признаков готовых решений не найдено. Почти всё решено с первой попытки — если задачи были трудными, можно попросить объяснить пару решений."];
+    const pctMulti = Math.round(a.multi / a.n * 100);
+    card.appendChild(h(`<div class="t-verdict ${verdict[0]}"><b>${verdict[1]}</b><div class="small">${verdict[2]}</div></div>`));
+    card.appendChild(h(`<div class="stats ep-stats" style="margin:12px 0">
+      <div class="stat"><b>${a.avg.toFixed(1)}</b><span>попыток в среднем на решённую задачу</span></div>
+      <div class="stat"><b>${pctMulti}%</b><span>задач решено после ошибок (${a.multi} из ${a.n}) — исправлял сам</span></div>
+      <div class="stat"><b>${a.firstTry}</b><span>решено с первой попытки</span></div>
+      <div class="stat ${a.bad.length ? "t-stat-bad" : ""}"><b>${a.bad.length} + ${a.warn.length}</b><span>подозрительных + под вопросом</span></div></div>`));
+    card.appendChild(h(`<div class="t-bar3" title="зелёные — сам, жёлтые — под вопросом, красные — подозрительно">
+      <span class="good" style="flex:${a.n - a.bad.length - a.warn.length}"></span><span class="warn" style="flex:${a.warn.length}"></span><span class="bad" style="flex:${a.bad.length}"></span></div>`));
+    const list = [...a.bad, ...a.warn];
+    if (list.length) {
+      const order = (mid) => C.modules.findIndex((m) => m.id === mid);
+      list.sort((x, y) => (x.level === y.level ? order(x.module) - order(y.module) : x.level === "bad" ? -1 : 1));
+      const box = h(`<div class="t-flags"><div class="small muted" style="margin:10px 0 6px">Задачи, на которые стоит посмотреть (нажмите, чтобы открыть код):</div></div>`);
+      list.slice(0, 40).forEach((t) => {
+        const row = h(`<button type="button" class="t-flag ${t.level}"><span class="t-flag-title">${t.level === "bad" ? "🔴" : "🟡"} ${esc(t.title)} <span class="muted small">· ${esc(modTitle(C, t.module))} · ${t.attempts} ${tries(t.attempts)}</span></span>
+          <span class="small">${t.flags.map(esc).join("; ")}${t.good.length ? ` <span class="muted">(${t.good.map(esc).join(", ")})</span>` : ""}</span></button>`);
+        row.onclick = () => openTask(t.key);
+        box.appendChild(row);
+      });
+      if (list.length > 40) box.appendChild(h(`<div class="small muted">…и ещё ${list.length - 40}</div>`));
+      card.appendChild(box);
+    }
+    card.appendChild(h(`<p class="small muted" style="margin:10px 0 0">Чем больше попыток и постепенных исправлений, тем вероятнее, что ученик решает сам. Признаки — подсказка, а не доказательство: спросите ученика объяснить код.
+      ${a.metaN ? "" : "<br>Данные о вставке кода и уходе с вкладки собираются с сегодняшнего дня — для старых решений анализ идёт по попыткам, времени и самому коду."}</p>`));
+    return card;
+  }
+
   const codeBox = (code) => {
     const pre = document.createElement("pre");
     pre.className = "t-pre";
@@ -404,14 +581,14 @@
       groups[mid].forEach((t) => {
         const solved = t.list.some((e) => ok(e.ok));
         const last = t.list[0];
-        const d = h(`<details class="t-task"><summary>
+        const d = h(`<details class="t-task" data-key="${esc(t.module + "." + t.item)}"><summary>
           <span class="t-task-title">${esc(t.title)}</span>
           <span class="t-task-meta">${t.list.length} ${t.list.length === 1 ? "проверка" : t.list.length < 5 ? "проверки" : "проверок"} · ${when(last.ts || last.at)}</span>
           <span class="tl-badge ${solved ? "good" : "bad"}">${solved ? "✓ решено" : "✗ не решено"}</span></summary><div class="t-attempts"></div></details>`);
         const box = d.querySelector(".t-attempts");
         t.list.forEach((e, i) => {
           const a = h(`<div class="t-attempt"><div class="t-attempt-head"><b>Попытка ${t.list.length - i}</b> · <span class="muted">${when(e.ts || e.at)}</span> ${resultBadge(e)}</div>
-            ${e.detail ? `<div class="small muted">${esc(e.detail)}</div>` : ""}</div>`);
+            ${cleanDetail(e.detail) ? `<div class="small muted">${esc(cleanDetail(e.detail))}</div>` : ""}</div>`);
           if (e.code) a.appendChild(codeBox(e.code));
           box.appendChild(a);
         });
