@@ -552,6 +552,34 @@
     return card;
   }
 
+  // Учитель перепроверяет код ученика: видны все тесты, включая скрытые (ученику они не показываются)
+  function recheckBox(task, code) {
+    const box = h(`<div class="t-recheck"><button type="button" class="btn btn-ghost btn-sm">🔍 Проверить этот код (все тесты, со скрытыми)</button><div class="t-recheck-out"></div></div>`);
+    const btn = box.querySelector("button"), out = box.querySelector(".t-recheck-out");
+    const pre = (s) => `<pre>${esc(s)}</pre>`;
+    const fmtIn = (t) => t.label || t.assert || (t.input != null ? String(t.input) : "") || "(без ввода)";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      out.innerHTML = `<p class="small muted">Проверяю… (первый запуск Python может занять несколько секунд)</p>`;
+      try {
+        const res = await PyStart.gradeTask(task, code);
+        const passed = res.filter((r) => r.pass).length;
+        out.innerHTML = `<p class="small" style="margin:8px 0 4px"><b>Пройдено ${passed} из ${res.length}</b></p>
+          <div class="t-recheck-wrap"><table class="tests"><thead><tr><th>#</th><th>Ввод / проверка</th><th>Ожидается</th><th>Получено</th><th>Результат</th></tr></thead><tbody>${res.map((r) => {
+            const t = r.test;
+            let got = r.res.status === "timeout" ? "— (превышено время)" : (r.res.out || "") + (r.res.err ? "\n" + r.res.err : "");
+            if (t.assert && r.res.status === "ok") got = "✓ " + (t.expect || "без ошибок");
+            if (t.assert && r.res.status === "assert") got = r.res.err.trim().split("\n").pop().replace(/^AssertionError:\s*/, "");
+            return `<tr class="${r.pass ? "" : "t-recheck-bad"}"><td>${r.index + 1}${t.hidden ? " 🔒" : ""}</td><td>${pre(fmtIn(t))}</td>
+              <td>${pre(r.expected ?? t.expect ?? "без ошибок")}</td><td>${pre(got.trim() || "(пусто)")}</td>
+              <td class="${r.pass ? "t-ok" : "t-bad"}">${r.pass ? "✓ пройден" : "✗ " + esc(r.reason)}</td></tr>`;
+          }).join("")}</tbody></table></div>`;
+      } catch (x) { out.innerHTML = `<p class="small t-bad">Не удалось проверить: ${esc(x.message)}</p>`; }
+      btn.disabled = false;
+    };
+    return box;
+  }
+
   const codeBox = (code) => {
     const pre = document.createElement("pre");
     pre.className = "t-pre";
@@ -589,7 +617,11 @@
         t.list.forEach((e, i) => {
           const a = h(`<div class="t-attempt"><div class="t-attempt-head"><b>Попытка ${t.list.length - i}</b> · <span class="muted">${when(e.ts || e.at)}</span> ${resultBadge(e)}</div>
             ${cleanDetail(e.detail) ? `<div class="small muted">${esc(cleanDetail(e.detail))}</div>` : ""}</div>`);
-          if (e.code) a.appendChild(codeBox(e.code));
+          if (e.code) {
+            a.appendChild(codeBox(e.code));
+            const task = (C.modules.find((x) => x.id === t.module) || { tasks: [] }).tasks.find((x) => x.id === t.item);
+            if (task && task.tests && window.PyStart) a.appendChild(recheckBox(task, e.code));
+          }
           box.appendChild(a);
         });
         card.appendChild(d);

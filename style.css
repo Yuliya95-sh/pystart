@@ -712,3 +712,9 @@ details.t-quiz { margin-bottom: 12px; }
 .t-flag.bad { border-left: 4px solid #d64545; } .t-flag.warn { border-left: 4px solid #e0a100; }
 .t-flag-title { font-weight: 600; }
 .t-stat-bad b { color: #d64545; }
+
+/* Перепроверка кода ученика учителем */
+.t-recheck { margin-top: 8px; }
+.t-recheck-wrap { overflow-x: auto; }
+.t-recheck-wrap pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.t-recheck-bad td { background: rgba(214, 69, 69, .08); }
