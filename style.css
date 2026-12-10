@@ -718,3 +718,12 @@ details.t-quiz { margin-bottom: 12px; }
 .t-recheck-wrap { overflow-x: auto; }
 .t-recheck-wrap pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
 .t-recheck-bad td { background: rgba(214, 69, 69, .08); }
+
+/* «Отработка 3.0» и уровень «Сверхсложная» */
+.level.l4 { background: #2b1747; color: #fff; }
+[data-theme="dark"] .level.l4 { background: #c9a6ff; color: #1b0d33; }
+.x3-card { border: 2px solid #7c3aed; }
+.x3-card .badge.ok { background: var(--brand-lime); }
+.tab-x3 { border-color: #7c3aed; }
+.x3-tasks > summary { color: #7c3aed; }
+[data-theme="dark"] .x3-tasks > summary { color: #c9a6ff; }

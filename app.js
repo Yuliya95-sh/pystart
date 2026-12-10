@@ -66,7 +66,7 @@
   function moduleProgress(m) {
     if (!isReady(m)) return { done: 0, total: 0, pct: 0, complete: false };
     const L = m.lessons.filter((l) => Store.data.lessons[`${m.id}.${l.id}`]).length;
-    const main = m.tasks.filter((t) => !t.extra && !t.x2);
+    const main = m.tasks.filter((t) => !t.extra && !bonusOf(t));
     const T = main.filter((t) => Store.data.tasks[`${m.id}.${t.id}`]).length;
     const X = m.tasks.filter((t) => t.extra && Store.data.tasks[`${m.id}.${t.id}`]).length;
     const q = Store.data.quiz[m.id];
@@ -89,14 +89,23 @@
     return { done, total, lessons, tasks, quizzes, extraSolved, extraTotal, pct: total ? Math.round((done / total) * 100) : 0 };
   }
 
-  // «Отработка 2.0»: задачи повышенного уровня (x2: true), бонус — в зачёт модуля не входят
-  function x2Info(m) {
-    const idx = m.tasks.map((t, k) => (t.x2 ? k : -1)).filter((k) => k >= 0);
+  // Бонусные блоки (в зачёт модуля не входят):
+  // «Отработка 2.0» (x2: true) — комбинированные задачи повышенного уровня,
+  // «Отработка 3.0» (x3: true) — сложные и сверхсложные задачи для углублённого уровня
+  const BONUS = [
+    { f: "x2", name: "Отработка 2.0", short: "2.0", icon: "⚡", grid: "x2Grid", btn: "btn-primary",
+      card: "комбинированных задач повышенного уровня.", sub: "комбинированные задачи повышенного уровня, по желанию", group: "повышенный уровень" },
+    { f: "x3", name: "Отработка 3.0", short: "3.0", icon: "🔥", grid: "x3Grid", btn: "btn-primary",
+      card: "сложных и сверхсложных задач для углублённого уровня.", sub: "сложные и сверхсложные задачи — углубить уровень и закрепить знания, по желанию", group: "сложный и сверхсложный уровень" },
+  ];
+  const bonusOf = (t) => BONUS.find((b) => t[b.f]);
+  function bonusInfo(m, f) {
+    const idx = m.tasks.map((t, k) => (t[f] ? k : -1)).filter((k) => k >= 0);
     const solved = idx.filter((k) => Store.data.tasks[`${m.id}.${m.tasks[k].id}`]).length;
     const next = idx.find((k) => !Store.data.tasks[`${m.id}.${m.tasks[k].id}`]);
     return { count: idx.length, solved, first: idx[0], next: next ?? idx[0] };
   }
-  const mainCount = (m) => m.tasks.filter((t) => !t.extra && !t.x2).length;
+  const mainCount = (m) => m.tasks.filter((t) => !t.extra && !bonusOf(t)).length;
 
   // Дополнительные задачи модуля: сколько всего, сколько решено, индекс первой нерешённой
   function extraInfo(m) {
@@ -690,6 +699,9 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       <h2 id="practice2">⚡ Отработка 2.0: задачи повышенного уровня</h2>
       <p class="muted">Комбинированные задачи с модуля 3 и до конца курса: циклы вместе со строками, списками, функциями и так далее. Это задания для тех, кто хочет больше, — <b>в зачёт модуля они не входят</b>.</p>
       <div class="grid-mods" id="x2Grid"></div>
+      <h2 id="practice3">🔥 Отработка 3.0: сложный и сверхсложный уровень</h2>
+      <p class="muted">Задачи для тех, кто хочет углубить свой уровень и закрепить знания: несколько тем в одной задаче, аккуратные алгоритмы, крайние случаи. Уровни — <b>сложный</b> и <b>сверхсложный</b>. В зачёт модуля не входят.</p>
+      <div class="grid-mods" id="x3Grid"></div>
       <h2>Как устроен каждый модуль</h2>
       <div class="grid-mods">
         <div class="card how-card"><h3>1. Теория</h3><p class="muted small">Короткие уроки с примерами. Любой пример можно выполнить прямо на странице или отправить в песочницу.</p></div>
@@ -700,7 +712,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     </div>`);
     const grid = $("#modGrid", el);
     const extraGrid = $("#extraGrid", el);
-    const x2Grid = $("#x2Grid", el);
+
     COURSE.modules.forEach((m, i) => {
       const p = moduleProgress(m);
       const ex = extraInfo(m);
@@ -724,17 +736,18 @@ score = <span class="n">int</span>(<span class="n">input</span>())
           <div class="bar"><span style="width:${pct}%"></span></div>
         </a>`));
       }
-      const x2 = x2Info(m);
-      if (x2.count) {
-        x2Grid.appendChild(h(`<a class="card mod-card x2-card" href="#/m/${m.id}/tasks/${x2.next}">
-          <div class="top"><span class="icon">⚡</span><span class="badge ${x2.solved === x2.count ? "ok" : ""}">${x2.solved}/${x2.count}</span></div>
+      BONUS.forEach((b) => {
+        const bi = bonusInfo(m, b.f);
+        if (!bi.count) return;
+        $("#" + b.grid, el).appendChild(h(`<a class="card mod-card ${b.f}-card" href="#/m/${m.id}/tasks/${bi.next}">
+          <div class="top"><span class="icon">${b.icon}</span><span class="badge ${bi.solved === bi.count ? "ok" : ""}">${bi.solved}/${bi.count}</span></div>
           <span class="ep-label">Модуль ${i + 1}</span>
           <h3>${esc(m.title)}</h3>
-          <p>${x2.count} комбинированных задач повышенного уровня.</p>
-          <span class="btn btn-primary btn-sm" style="align-self:flex-start">${x2.solved ? "Продолжить" : "Попробовать"} →</span>
-          <div class="bar"><span style="width:${Math.round((x2.solved / x2.count) * 100)}%"></span></div>
+          <p>${bi.count} ${b.card}</p>
+          <span class="btn ${b.btn} btn-sm" style="align-self:flex-start">${bi.solved ? "Продолжить" : "Попробовать"} →</span>
+          <div class="bar"><span style="width:${Math.round((bi.solved / bi.count) * 100)}%"></span></div>
         </a>`));
-      }
+      });
     });
     $("#resetProgress", el).onclick = (e) => {
       e.preventDefault();
@@ -747,7 +760,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     for (const m of COURSE.modules.filter(isReady)) {
       const li = m.lessons.findIndex((l) => !Store.data.lessons[`${m.id}.${l.id}`]);
       if (li >= 0) return { href: `#/m/${m.id}/theory/${li}`, label: m.lessons[li].title };
-      const ti = m.tasks.findIndex((t) => !t.extra && !t.x2 && !Store.data.tasks[`${m.id}.${t.id}`]);
+      const ti = m.tasks.findIndex((t) => !t.extra && !bonusOf(t) && !Store.data.tasks[`${m.id}.${t.id}`]);
       if (ti >= 0) return { href: `#/m/${m.id}/tasks/${ti}`, label: m.tasks[ti].title };
       if (!(Store.data.quiz[m.id] || {}).passed) return { href: `#/m/${m.id}/quiz`, label: `Тест: ${m.title}` };
     }
@@ -759,7 +772,6 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     const p = moduleProgress(m);
     const q = p.quiz;
     const ex = extraInfo(m);
-    const x2 = x2Info(m);
     return h(`<div>
       <div class="crumbs"><a href="#/">Курс</a> / Модуль ${idx}</div>
       <div class="page-head"><h1>${m.icon || ""} ${esc(m.title)}</h1>
@@ -768,7 +780,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
         <a class="tab ${tab === "theory" ? "active" : ""}" href="#/m/${m.id}/theory/0">📖 Теория <span class="count">${p.L}/${m.lessons.length}</span></a>
         ${p.mainTotal ? `<a class="tab ${tab === "tasks" ? "active" : ""}" href="#/m/${m.id}/tasks/0">💻 Практика <span class="count">${p.T}/${p.mainTotal}</span></a>` : ""}
         ${ex.count ? `<a class="tab ${tab === "extra" ? "active" : ""}" href="#/m/${m.id}/tasks/${ex.next}">➕ Отработка <span class="count">${ex.solved}/${ex.count}</span></a>` : ""}
-        ${x2.count ? `<a class="tab tab-x2 ${tab === "x2" ? "active" : ""}" href="#/m/${m.id}/tasks/${x2.next}">⚡ 2.0 <span class="count">${x2.solved}/${x2.count}</span></a>` : ""}
+        ${BONUS.map((b) => { const bi = bonusInfo(m, b.f); return bi.count ? `<a class="tab tab-${b.f} ${tab === b.f ? "active" : ""}" href="#/m/${m.id}/tasks/${bi.next}">${b.icon} ${b.short} <span class="count">${bi.solved}/${bi.count}</span></a>` : ""; }).join("")}
         <a class="tab ${tab === "quiz" ? "active" : ""}" href="#/m/${m.id}/quiz">📝 Тест ${q ? `<span class="count">${q.best}%</span>` : ""}</a>
       </nav></div>`);
   }
@@ -815,27 +827,30 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     return el;
   }
 
-  const LEVEL_CLASS = { "Лёгкая": "l1", "Средняя": "l2", "Сложная": "l3" };
+  const LEVEL_CLASS = { "Лёгкая": "l1", "Средняя": "l2", "Сложная": "l3", "Сверхсложная": "l4" };
 
   function viewTasks(m, n) {
     n = Math.min(Math.max(0, n | 0), m.tasks.length - 1);
     const task = m.tasks[n];
     const key = `${m.id}.${task.id}`;
     const el = h(`<div class="container"></div>`);
-    el.appendChild(moduleHeader(m, task.x2 ? "x2" : task.extra ? "extra" : "tasks"));
+    const taskBonus = bonusOf(task);
+    el.appendChild(moduleHeader(m, taskBonus ? taskBonus.f : task.extra ? "extra" : "tasks"));
 
     const list = h(`<div class="task-list"></div>`);
     const extraList = h(`<div class="task-list"></div>`);
-    const x2List = h(`<div class="task-list"></div>`);
-    let mainNo = 0, extraNo = 0, x2No = 0;
-    const lastSection = { main: null, extra: null, x2: null };
+    const bonusList = {}, bonusNo = {};
+    BONUS.forEach((b) => { bonusList[b.f] = h(`<div class="task-list"></div>`); bonusNo[b.f] = 0; });
+    let mainNo = 0, extraNo = 0;
+    const lastSection = { main: null, extra: null };
     m.tasks.forEach((t, k) => {
       const solved = Store.data.tasks[`${m.id}.${t.id}`];
-      const label = t.x2 ? `2.0 · ${++x2No}` : t.extra ? `Доп. ${++extraNo}` : `Задача ${++mainNo}`;
-      const kind = t.x2 ? "x2" : t.extra ? "extra" : "main";
-      const target = t.x2 ? x2List : t.extra ? extraList : list;
-      // необязательное поле section: задачи группируются под заголовками разделов (у 2.0 — свой заголовок блока)
-      if (t.section && !t.x2 && t.section !== lastSection[kind]) {
+      const tb = bonusOf(t);
+      const label = tb ? `${tb.short} · ${++bonusNo[tb.f]}` : t.extra ? `Доп. ${++extraNo}` : `Задача ${++mainNo}`;
+      const kind = tb ? tb.f : t.extra ? "extra" : "main";
+      const target = tb ? bonusList[tb.f] : t.extra ? extraList : list;
+      // необязательное поле section: задачи группируются под заголовками разделов (у бонусных блоков — свой заголовок)
+      if (t.section && !tb && t.section !== lastSection[kind]) {
         target.appendChild(h(`<div class="task-section">${esc(t.section)}</div>`));
         lastSection[kind] = t.section;
       }
@@ -845,18 +860,20 @@ score = <span class="n">int</span>(<span class="n">input</span>())
     });
     // Компактный выбор задачи для телефона: вместо длинного списка — выпадающий список и стрелки
     {
-      let mi = 0, xi = 0, zi = 0;
+      let mi = 0, xi = 0;
+      const zi = {};
       const opt = (t, k) => {
-        const lbl = t.x2 ? `2.0 · ${++zi}` : t.extra ? `Доп. ${++xi}` : `Задача ${++mi}`;
+        const tb = bonusOf(t);
+        const lbl = tb ? `${tb.short} · ${(zi[tb.f] = (zi[tb.f] || 0) + 1)}` : t.extra ? `Доп. ${++xi}` : `Задача ${++mi}`;
         const ok = Store.data.tasks[`${m.id}.${t.id}`] ? "✓ " : "";
         return `<option value="${k}" ${k === n ? "selected" : ""}>${ok}${lbl}. ${esc(t.title)}</option>`;
       };
-      const mains = m.tasks.map((t, k) => (t.extra || t.x2 ? "" : opt(t, k))).join("");
+      const mains = m.tasks.map((t, k) => (t.extra || bonusOf(t) ? "" : opt(t, k))).join("");
       const extras = m.tasks.map((t, k) => (t.extra ? opt(t, k) : "")).join("");
-      const x2s = m.tasks.map((t, k) => (t.x2 ? opt(t, k) : "")).join("");
+      const bonusOpts = BONUS.map((b) => { const o = m.tasks.map((t, k) => (t[b.f] ? opt(t, k) : "")).join(""); return o ? `<optgroup label="${b.name} (${b.group})">${o}</optgroup>` : ""; }).join("");
       const picker = h(`<div class="task-picker">
         <a class="btn btn-ghost btn-sm" aria-label="Предыдущая задача" ${n > 0 ? `href="#/m/${m.id}/tasks/${n - 1}"` : `aria-disabled="true"`}>←</a>
-        <select aria-label="Выбор задачи">${mains ? `<optgroup label="Основные">${mains}</optgroup>` : ""}${extras ? `<optgroup label="Отработка (обязательно)">${extras}</optgroup>` : ""}${x2s ? `<optgroup label="Отработка 2.0 (повышенный уровень)">${x2s}</optgroup>` : ""}</select>
+        <select aria-label="Выбор задачи">${mains ? `<optgroup label="Основные">${mains}</optgroup>` : ""}${extras ? `<optgroup label="Отработка (обязательно)">${extras}</optgroup>` : ""}${bonusOpts}</select>
         <a class="btn btn-ghost btn-sm" aria-label="Следующая задача" ${n < m.tasks.length - 1 ? `href="#/m/${m.id}/tasks/${n + 1}"` : `aria-disabled="true"`}>→</a>
       </div>`);
       $("select", picker).onchange = (e) => { location.hash = `#/m/${m.id}/tasks/${e.target.value}`; };
@@ -870,13 +887,15 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       det.appendChild(extraList);
       el.appendChild(det);
     }
-    if (x2No) {
-      const x2 = x2Info(m);
-      const det = h(`<details class="extra-tasks x2-tasks" ${task.x2 || !extraNo ? "open" : ""}><summary>⚡ Отработка 2.0 <span class="count">${x2.solved}/${x2No}</span>
-        <span class="small muted">— комбинированные задачи повышенного уровня, по желанию</span></summary></details>`);
-      det.appendChild(x2List);
+    BONUS.forEach((b) => {
+      if (!bonusNo[b.f]) return;
+      const bi = bonusInfo(m, b.f);
+      const open = taskBonus ? taskBonus === b : !extraNo && !mainNo && b === BONUS.find((x) => bonusNo[x.f]);
+      const det = h(`<details class="extra-tasks ${b.f}-tasks" ${open ? "open" : ""}><summary>${b.icon} ${b.name} <span class="count">${bi.solved}/${bonusNo[b.f]}</span>
+        <span class="small muted">— ${b.sub}</span></summary></details>`);
+      det.appendChild(bonusList[b.f]);
       el.appendChild(det);
-    }
+    });
 
     const card = h(`<div class="card"><h2 style="margin-top:0">${esc(task.title)}</h2><div class="statement">${task.statement}</div></div>`);
     const examples = task.tests.filter((t) => !t.hidden && (t.input !== undefined || t.files));
@@ -986,7 +1005,7 @@ score = <span class="n">int</span>(<span class="n">input</span>())
       const all = passed === results.length;
       if (window.EPTrack) {
         const fb = results.find((r) => !r.pass);
-        EPTrack.log({ type: "check", module: m.id, item: task.id, title: (task.x2 ? "Отработка 2.0: " : task.extra ? "Отработка: " : "") + task.title, ok: all,
+        EPTrack.log({ type: "check", module: m.id, item: task.id, title: (taskBonus ? taskBonus.name + ": " : task.extra ? "Отработка: " : "") + task.title, ok: all,
           // «2 из 5», а не «2/5»: Google-таблица превращает дробь в дату
           score: `${passed} из ${results.length}`,
           detail: (fb ? `Тест №${fb.index + 1}${fb.test.hidden ? " (скрытый)" : ""}: ${fb.reason}` : "") +
@@ -1188,8 +1207,10 @@ score = <span class="n">int</span>(<span class="n">input</span>())
         if (p.mainTotal) items.appendChild(h(`<a class="${route.tab === "tasks" ? "active" : ""}" href="#/m/${m.id}/tasks/0"><span class="check ${tasksDone ? "on" : ""}"></span>Практика (${p.T}/${p.mainTotal})</a>`));
         const ex = extraInfo(m);
         if (ex.count) items.appendChild(h(`<a href="#/m/${m.id}/tasks/${ex.next}"><span class="check ${ex.solved === ex.count ? "on" : ""}"></span>➕ Отработка (${ex.solved}/${ex.count})</a>`));
-        const x2 = x2Info(m);
-        if (x2.count) items.appendChild(h(`<a href="#/m/${m.id}/tasks/${x2.next}"><span class="check ${x2.solved === x2.count ? "on" : ""}"></span>⚡ Отработка 2.0 (${x2.solved}/${x2.count})</a>`));
+        BONUS.forEach((b) => {
+          const bi = bonusInfo(m, b.f);
+          if (bi.count) items.appendChild(h(`<a href="#/m/${m.id}/tasks/${bi.next}"><span class="check ${bi.solved === bi.count ? "on" : ""}"></span>${b.icon} ${b.name} (${bi.solved}/${bi.count})</a>`));
+        });
         items.appendChild(h(`<a class="${route.tab === "quiz" ? "active" : ""}" href="#/m/${m.id}/quiz"><span class="check ${p.Q ? "on" : ""}"></span>Тест${p.quiz ? ` (${p.quiz.best}%)` : ""}</a>`));
         node.appendChild(items);
       }

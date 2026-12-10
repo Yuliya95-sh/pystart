@@ -435,7 +435,7 @@
     if (featCache) return featCache;
     featCache = {};
     C.modules.forEach((m, i) => {
-      const own = Object.assign({}, m); own.tasks = (m.tasks || []).filter((t) => !t.x2);
+      const own = Object.assign({}, m); own.tasks = (m.tasks || []).filter((t) => !t.x2 && !t.x3);
       let txt = "";
       try { txt = JSON.stringify(own); } catch (e) {}
       txt = txt.replace(/\\n/g, "\n").replace(/\\"/g, '"') + "\n" + own.tasks.map((t) => [t.solution, t.starter].join("\n")).join("\n");
