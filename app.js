@@ -1295,7 +1295,11 @@ score = <span class="n">int</span>(<span class="n">input</span>())
           const o = overallProgress();
           const mods = {};
           COURSE.modules.filter(isReady).forEach((m) => { mods[m.id] = moduleProgress(m).pct; });
-          return { pct: o.pct, lessons: o.lessons, tasks: o.tasks, extra: o.extraSolved, quizzes: o.quizzes, mods };
+          // бонусные блоки: сколько решено задач «Отработки 2.0» и «3.0» (отдельные графы в журнале)
+          const bonus = {};
+          BONUS.forEach((b) => { bonus[b.f] = COURSE.modules.filter(isReady).reduce((a, m) => a + bonusInfo(m, b.f).solved, 0); });
+          mods.x2 = bonus.x2; mods.x3 = bonus.x3; // запасной путь, пока скрипт таблицы не обновлён
+          return { pct: o.pct, lessons: o.lessons, tasks: o.tasks, extra: o.extraSolved, quizzes: o.quizzes, mods, x2: bonus.x2, x3: bonus.x3 };
         },
         // прогресс без кода решений — для восстановления на другом устройстве
         progress: () => ({ lessons: Store.data.lessons, tasks: Store.data.tasks, quiz: Store.data.quiz, fails: Store.data.fails }),

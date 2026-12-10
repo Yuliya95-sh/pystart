@@ -16,7 +16,7 @@ const STUDENTS = "Ученики";
 const DELETED = "Удалённые";
 const EV_HEAD = ["Время (сервер)", "Время (ученик)", "ID ученика", "Ученик", "Класс", "Действие", "Модуль", "Элемент", "Название", "Успех", "Результат", "Подробности", "Код"];
 const DEL_HEAD = ["ID ученика", "Ученик", "Класс", "Удалён", "История перенесена к"];
-const ST_HEAD = ["ID ученика", "Ученик", "Класс", "PIN (хэш)", "Первый вход", "Последняя активность", "Прогресс %", "Уроки", "Задачи", "Отработка", "Тесты", "Модули (JSON)", "Прогресс (JSON)", "Действий"];
+const ST_HEAD = ["ID ученика", "Ученик", "Класс", "PIN (хэш)", "Первый вход", "Последняя активность", "Прогресс %", "Уроки", "Задачи", "Отработка", "Тесты", "Модули (JSON)", "Прогресс (JSON)", "Действий", "Отработка 2.0", "Отработка 3.0"];
 
 function sheet_(name, head) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -26,6 +26,9 @@ function sheet_(name, head) {
     sh.appendRow(head);
     sh.setFrozenRows(1);
     sh.getRange(1, 1, 1, head.length).setFontWeight("bold");
+  } else if (sh.getLastColumn() < head.length) {
+    // в старой таблице добавились новые графы — дописываем заголовки
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight("bold");
   }
   return sh;
 }
@@ -128,6 +131,8 @@ function upsertStudent_(st, snap, progress, nEvents, now, reset) {
     s.mods ? cut_(JSON.stringify(s.mods), 20000) : prev ? prev[11] : "{}",
     progress ? cut_(JSON.stringify(progress), 49000) : prev ? prev[12] : "",
     (prev ? Number(prev[13]) || 0 : 0) + nEvents,
+    s.x2 != null ? s.x2 : prev ? prev[14] : 0,
+    s.x3 != null ? s.x3 : prev ? prev[15] : 0,
   ];
   if (i >= 0) sh.getRange(i + 2, 1, 1, ST_HEAD.length).setValues([row]);
   else sh.appendRow(row);
@@ -245,7 +250,7 @@ function students_() {
   if (sh.getLastRow() < 2) return [];
   return sh.getRange(2, 1, sh.getLastRow() - 1, ST_HEAD.length).getValues().map((r) => ({
     sid: r[0], name: r[1], cls: r[2], first: r[4], last: r[5], pct: r[6], lessons: r[7], tasks: r[8], extra: r[9], quizzes: r[10],
-    mods: safeParse_(r[11], {}), actions: r[13],
+    mods: safeParse_(r[11], {}), actions: r[13], x2: r[14], x3: r[15],
   }));
 }
 

@@ -266,7 +266,8 @@
       body.appendChild(h(`<div class="card"><p style="margin:0">Пока никто не входил. Как только ученик введёт имя на сайте, он появится здесь.</p></div>`));
     } else {
       const tbl = h(`<div class="t-table-wrap card" style="padding:0"><table class="t-table"><thead><tr>
-        <th>Ученик</th><th>Класс</th><th>Прогресс</th><th>Уроки</th><th>Задачи</th><th>Отработка</th><th>Тесты</th>
+        <th>Ученик</th><th>Класс</th><th>Прогресс</th><th>Уроки</th><th>Задачи</th><th>Отработка</th>
+        <th title="Отработка 2.0 — решено из ${bonusTotal(C, "x2")} (бонус, в процент не входит)">⚡ 2.0</th><th title="Отработка 3.0 — решено из ${bonusTotal(C, "x3")} (бонус, в процент не входит)">🔥 3.0</th><th>Тесты</th>
         ${ready.map((m, i) => `<th title="${esc(m.title)}">М${C.modules.indexOf(m) + 1}</th>`).join("")}<th>Активность</th></tr></thead><tbody></tbody></table></div>`);
       const tb = tbl.querySelector("tbody");
       list.forEach((s) => {
@@ -276,12 +277,12 @@
         }).join("");
         const tr = h(`<tr data-sid="${esc(s.sid)}"><td><a href="#/teacher/${encodeURIComponent(s.sid)}"><b>${esc(s.name)}</b></a></td><td>${esc(s.cls)}</td>
           <td><div class="t-pct"><div class="bar"><span style="width:${Number(s.pct) || 0}%"></span></div><b>${Number(s.pct) || 0}%</b></div></td>
-          <td>${s.lessons}</td><td>${s.tasks}</td><td>${s.extra}</td><td>${s.quizzes}</td>${cells}<td class="nowrap">${when(s.last)}</td></tr>`);
+          <td>${s.lessons}</td><td>${s.tasks}</td><td>${s.extra}</td>${bonusCell(C, s, "x2")}${bonusCell(C, s, "x3")}<td>${s.quizzes}</td>${cells}<td class="nowrap">${when(s.last)}</td></tr>`);
         tr.onclick = (e) => { if (!e.target.closest("a")) location.hash = `#/teacher/${encodeURIComponent(s.sid)}`; };
         tb.appendChild(tr);
       });
       body.appendChild(tbl);
-      body.appendChild(h(`<p class="small muted">М1, М2… — процент прохождения модуля (уроки, задачи, отработка и тест). Нажмите на ученика, чтобы открыть всю его историю.</p>`));
+      body.appendChild(h(`<p class="small muted">М1, М2… — процент прохождения модуля (уроки, задачи, отработка и тест). ⚡ 2.0 и 🔥 3.0 — сколько решено бонусных задач повышенного, сложного и сверхсложного уровня (в процент не входят). Нажмите на ученика, чтобы открыть всю его историю.</p>`));
     }
 
     const feed = h(`<div class="card"><div class="t-feed-head"><h2 style="margin:0">Лента действий</h2>
@@ -339,7 +340,9 @@
       <div class="stat"><b>${s.lessons}</b><span>уроков изучено</span></div>
       <div class="stat"><b>${s.tasks} + ${s.extra}</b><span>задач решено (основные + отработка)</span></div>
       <div class="stat"><b>${tries}</b><span>проверок решений${tries ? `, успешных ${Math.round(checks.filter((e) => ok(e.ok)).length / tries * 100)}%` : ""}</span></div>
-      <div class="stat"><b>${s.quizzes}</b><span>тестов сдано</span></div></div>`));
+      <div class="stat"><b>${s.quizzes}</b><span>тестов сдано</span></div>
+      <div class="stat t-bonus-x2"><b>${bonusVal(s, "x2") ?? "—"}<small> / ${bonusTotal(C, "x2")}</small></b><span>⚡ Отработка 2.0 (повышенный уровень)</span></div>
+      <div class="stat t-bonus-x3"><b>${bonusVal(s, "x3") ?? "—"}<small> / ${bonusTotal(C, "x3")}</small></b><span>🔥 Отработка 3.0 (сложный и сверхсложный)</span></div></div>`));
 
     body.appendChild(analysisCard(C, checks, events, (key) => {
       show("tasks");
@@ -579,6 +582,17 @@
     };
     return box;
   }
+
+  // «Отработка 2.0 / 3.0»: всего задач в курсе и сколько решил ученик (графа таблицы или запасной путь — в JSON модулей)
+  const bonusTotal = (C, f) => C.modules.reduce((a, m) => a + (m.tasks || []).filter((t) => t[f]).length, 0);
+  const bonusVal = (s, f) => {
+    const v = s[f] !== "" && s[f] != null ? s[f] : s.mods ? s.mods[f] : null;
+    return v == null || v === "" ? null : Number(v) || 0;
+  };
+  const bonusCell = (C, s, f) => {
+    const v = bonusVal(s, f), tot = bonusTotal(C, f);
+    return `<td class="t-bonus" title="решено ${v ?? 0} из ${tot}">${v == null ? '<span class="muted">—</span>' : v ? `<b>${v}</b>` : "0"}</td>`;
+  };
 
   const codeBox = (code) => {
     const pre = document.createElement("pre");
