@@ -10,8 +10,11 @@
   const cfg = () => window.EP_CONFIG || {};
   const ov = (k) => { try { return JSON.parse(localStorage.getItem(k) || '""'); } catch (e) { return ""; } };
   // переопределения — только для локальной проверки
-  const sb = () => { const s = cfg().supabase; return s && s.url && s.key ? s : ov("ep.supabase.override") || null; };
-  const gas = () => cfg().endpoint || ov("ep.endpoint.override") || "";
+  const PFX = () => cfg().storagePrefix || "ep";   // PRO: "eppro"
+  const sb = () => { const s = cfg().supabase; return s && s.url && s.key ? s : ov(PFX() + ".supabase.override") || null; };
+  const gas = () => cfg().endpoint || ov(PFX() + ".endpoint.override") || "";
+  // имена функций в базе: основной сайт — ep_beacon / ep_get, PRO — pro_post / pro_get
+  const FN = () => ({ post: (sb() && sb().post) || "ep_beacon", get: (sb() && sb().get) || "ep_get" });
   const mirror = () => !!sb() && !!gas() && cfg().mirrorToGoogle !== false;
 
   const rpcUrl = (fn) => { const s = sb(); return `${s.url.replace(/\/$/, "")}/rest/v1/rpc/${fn}?apikey=${encodeURIComponent(s.key)}`; };
@@ -39,11 +42,11 @@
   // ----- Supabase: text/plain и apikey в адресе — «простые» запросы без предварительной проверки CORS -----
   const S = {
     async post(body) {
-      const r = await fetch(rpcUrl("ep_beacon"), { method: "POST", body, headers: TEXT });
+      const r = await fetch(rpcUrl(FN().post), { method: "POST", body, headers: TEXT });
       return readJson(r);
     },
     async get(params) {
-      const u = rpcUrl("ep_get") + "&p=" + encodeURIComponent(JSON.stringify(params));
+      const u = rpcUrl(FN().get) + "&p=" + encodeURIComponent(JSON.stringify(params));
       return readJson(await fetch(u, { cache: "no-store" }));
     },
   };
@@ -65,7 +68,7 @@
       const blob = () => new Blob([body], { type: "text/plain;charset=utf-8" });
       if (!sb()) return navigator.sendBeacon(gas(), blob());
       if (mirror()) navigator.sendBeacon(gas(), blob());
-      return navigator.sendBeacon(rpcUrl("ep_beacon"), blob());
+      return navigator.sendBeacon(rpcUrl(FN().post), blob());
     },
     // чтение: вход ученика, журнал учителя
     async get(params) { return sb() ? S.get(params) : G.get(params); },
