@@ -733,3 +733,13 @@ details.t-quiz { margin-bottom: 12px; }
 .stat.t-bonus-x2 { border: 2px solid var(--brand-pink); }
 .stat.t-bonus-x3 { border: 2px solid #7c3aed; }
 .stat b small { font-size: .55em; font-weight: 600; opacity: .6; }
+
+/* ИИ-разбор решений */
+.t-ai-list { display: flex; flex-direction: column; gap: 6px; }
+.t-ai-item { border: 1px solid var(--border); border-left-width: 4px; border-radius: 10px; padding: 8px 12px; }
+.t-ai-item.good { border-left-color: #2e9e5b; }
+.t-ai-item.warn { border-left-color: #e0a100; }
+.t-ai-item.bad { border-left-color: #d64545; }
+.t-ai-item summary { cursor: pointer; }
+.t-ai-body p { margin: 8px 0 4px; }
+.t-ai-body ul, .t-ai-body ol { margin: 0 0 4px; padding-left: 20px; }

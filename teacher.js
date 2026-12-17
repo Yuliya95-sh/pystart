@@ -391,11 +391,13 @@
       <div class="stat t-bonus-x2"><b>${bonusVal(s, "x2") ?? "—"}<small> / ${bonusTotal(C, "x2")}</small></b><span>⚡ Отработка 2.0 (повышенный уровень)</span></div>
       <div class="stat t-bonus-x3"><b>${bonusVal(s, "x3") ?? "—"}<small> / ${bonusTotal(C, "x3")}</small></b><span>🔥 Отработка 3.0 (сложный и сверхсложный)</span></div></div>`));
 
-    body.appendChild(analysisCard(C, checks, events, (key) => {
+    const openTask = (key) => {
       show("tasks");
       const d = pane.querySelector(`details[data-key="${CSS.escape(key)}"]`);
       if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); }
-    }));
+    };
+    body.appendChild(analysisCard(C, checks, events, openTask));
+    if (window.EPAI && EPDB.usesSupabase()) body.appendChild(EPAI.card(C, sid, openTask, { scope: "main", key: getKey() }));
 
     const mods = h(`<div class="card" style="margin-bottom:14px"><h2 style="margin-top:0">По модулям</h2><div class="t-mods"></div></div>`);
     C.modules.filter((m) => m.status !== "soon").forEach((m) => {
