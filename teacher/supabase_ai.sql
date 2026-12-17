@@ -93,7 +93,7 @@ create or replace function ai_pending(lim int) returns jsonb
 language sql stable security definer set search_path = public as $$
   select coalesce(jsonb_agg(x order by x ->> 'ord' desc), '[]'::jsonb) from (
     select jsonb_build_object(
-      'id', r.id, 'ord', lpad(r.ev_id::text, 20, '0'), 'scope', r.scope, 'key', r.key,
+      'id', r.id, 'ord', (case when r.scope = 'main' then '1' else '0' end) || lpad(r.ev_id::text, 20, '0'), 'scope', r.scope, 'key', r.key,
       'title', coalesce(nullif(t.title, ''), e.title, ''),
       'module', coalesce(t.module, ''),
       'statement', left(coalesce(t.statement, ''), 4000),
@@ -115,7 +115,7 @@ language sql stable security definer set search_path = public as $$
     join ai_events e on e.scope = r.scope and e.id = r.ev_id
     left join ai_tasks t on t.scope = r.scope and t.key = r.key
     where r.status = 'queued'
-    order by r.ev_id desc
+    order by (r.scope = 'main') desc, r.ev_id desc   -- сначала основной сайт, PRO — когда его очередь пуста
     limit greatest(coalesce(lim, 0), 0)
   ) q
 $$;
