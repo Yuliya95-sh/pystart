@@ -40,7 +40,11 @@
     let j;
     try { j = await EPDB.teacherPost(Object.assign({ key: getKey() }, data)); }
     catch (x) { throw new Error(`нет связи с ${where()} (проверьте интернет)`); }
-    if (!j || !j.ok) throw new Error(j && j.error === "no student" ? "скрипт таблицы старый — обновите Code.gs (новая версия развертывания)" : (j && j.error) || "ошибка");
+    if (!j || !j.ok) {
+      // ошибка базы приходит как { code, message, details, hint } — покажем её целиком
+      const msg = j && (j.error || [j.message, j.details, j.hint, j.code && `код ${j.code}`].filter(Boolean).join(" · ") || j.raw);
+      throw new Error(j && j.error === "no student" ? "скрипт таблицы старый — обновите Code.gs (новая версия развертывания)" : msg || "ошибка");
+    }
     return j;
   }
 
@@ -222,19 +226,29 @@
         say(`Ученики: ${st.students.length}…`);
         const r1 = await post({ action: "import", batch: "students", students: st.students, deleted: st.deleted || [] });
         const nSt = r1.skipped ? `${st.students.length} (уже были перенесены)` : r1.students;
-        let off = 0, total = null, moved = 0;
+        // история: сервер помнит, сколько строк уже перенесено, — начинаем с этого места
+        const probe = await post({ action: "import", offset: -1, events: [] });
+        if (probe.done === undefined) throw new Error("в базе старая функция переноса — запустите в Supabase файл teacher/supabase_fix1.sql");
+        let off = Number(probe.done) || 0, total = null, moved = 0, L = 300;
         for (;;) {
-          const ev = await EPDB.google.get({ action: "export", what: "events", offset: off, limit: 400, key: gkey });
+          const ev = await EPDB.google.get({ action: "export", what: "events", offset: off, limit: L, key: gkey });
           if (!ev.ok) throw new Error(ev.error || "Google-таблица не ответила");
           total = ev.total;
-          if (!ev.events.length) break;
-          const r = await post({ action: "import", batch: "ev:" + off, events: ev.events });
-          moved += r.events || 0;
-          off += 400;
-          say(`Ученики: ${nSt} ✓ · история: ${Math.min(off, total)} из ${total}…`);
           if (off >= total) break;
+          const next = Math.min(off + L, total);
+          let r;
+          try { r = await post({ action: "import", offset: off, next, events: ev.events }); }
+          catch (x) {
+            // порция слишком большая (много кода) — уменьшаем и пробуем ещё раз
+            if (L > 20) { L = Math.max(20, Math.floor(L / 2)); say(`Уменьшаю порцию до ${L}… (${esc(x.message)})`); continue; }
+            throw x;
+          }
+          if (r.skipped) { off = Number(r.done) || off; continue; }
+          moved += r.events || 0;
+          off = next;
+          say(`Ученики: ${nSt} ✓ · история: ${off} из ${total}…`);
         }
-        say(`✅ Готово: учеников ${nSt}, действий перенесено ${moved}${moved < (total || 0) ? ` (остальные ${total - moved} уже были перенесены раньше)` : ""}. Нажмите «↻ Обновить».`);
+        say(`✅ Готово: учеников ${nSt}, история перенесена полностью (${total} строк${moved < total ? `, из них сейчас ${moved}, остальные раньше` : ""}). Нажмите «↻ Обновить».`);
       } catch (x) { say("Перенос прервался: " + esc(x.message) + ". Нажмите кнопку ещё раз — продолжим с того же места.", true); }
       btn.disabled = false;
     };
