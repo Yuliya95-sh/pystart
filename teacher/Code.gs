@@ -242,6 +242,7 @@ function doGet(e) {
   if (p.key !== TEACHER_KEY) return json_({ ok: false, error: "Неверный пароль учителя" });
   if (p.action === "summary") return json_({ ok: true, students: students_(), events: lastEvents_(400, null) });
   if (p.action === "student") return json_({ ok: true, events: lastEvents_(2000, p.sid) });
+  if (p.action === "export") return json_(export_(p));
   return json_({ ok: true, hello: "Easy Python" });
 }
 
@@ -299,6 +300,34 @@ function solvedCode_(sid) {
     if (!(key in out)) out[key] = String(r[12]);
   }
   return out;
+}
+
+// Полная выгрузка для переноса в базу данных: ученики целиком (с PIN-хэшем и прогрессом) и события частями
+function export_(p) {
+  if (p.what === "students") {
+    const sh = sheet_(STUDENTS, ST_HEAD);
+    const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, ST_HEAD.length).getValues() : [];
+    const dsh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DELETED);
+    const drows = dsh && dsh.getLastRow() > 1 ? dsh.getRange(2, 1, dsh.getLastRow() - 1, DEL_HEAD.length).getValues() : [];
+    return {
+      ok: true,
+      students: rows.filter((r) => r[0]).map((r) => ({
+        sid: String(r[0]), name: r[1], cls: r[2], pin: String(r[3] || ""), first: r[4], last: r[5], pct: r[6], lessons: r[7], tasks: r[8],
+        extra: r[9], quizzes: r[10], mods: safeParse_(r[11], {}), progress: safeParse_(r[12], null), actions: r[13], x2: r[14], x3: r[15],
+      })),
+      deleted: drows.filter((r) => r[0]).map((r) => ({ sid: String(r[0]), name: r[1], cls: r[2], keep: String(r[4] || "") })),
+    };
+  }
+  const sh = sheet_(EVENTS, EV_HEAD);
+  const total = Math.max(sh.getLastRow() - 1, 0);
+  const from = Math.max(Number(p.offset) || 0, 0), n = Math.min(Math.max(Number(p.limit) || 500, 1), 2000);
+  if (from >= total) return { ok: true, total, events: [] };
+  const rows = sh.getRange(2 + from, 1, Math.min(n, total - from), EV_HEAD.length).getValues();
+  return {
+    ok: true, total,
+    events: rows.filter((r) => r[2]).map((r) => ({ at: r[0], ts: String(r[1] || ""), sid: String(r[2]), name: r[3], cls: r[4], type: r[5], module: r[6],
+      item: String(r[7]), title: r[8], ok: r[9], score: String(r[10] ?? ""), detail: String(r[11] || ""), code: String(r[12] || "") })),
+  };
 }
 
 function safeParse_(s, d) {

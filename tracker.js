@@ -19,10 +19,8 @@
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function endpoint() {
-    const c = (window.EP_CONFIG && window.EP_CONFIG.endpoint) || "";
-    return c || ls.get("ep.endpoint.override", "");   // переопределение — только для локальной проверки
-  }
+  // куда писать — решает db.js (база Supabase, Google-таблица или обе)
+  const DB = () => window.EPDB;
 
   async function sha256(s) {
     try {
@@ -40,7 +38,7 @@
     hooks: { snapshot: () => null, progress: () => null, onRestore: () => {}, onMerge: () => {} },
     sending: false,
     lastOpen: "",
-    enabled() { return !!endpoint(); },
+    enabled() { return !!(DB() && DB().enabled()); },
 
     init(hooks) {
       Object.assign(this.hooks, hooks || {});
@@ -83,21 +81,19 @@
     },
 
     async flush(beacon) {
-      const url = endpoint();
-      if (!url || !this.student || this.sending) return;
+      if (!this.enabled() || !this.student || this.sending) return;
       const batch = this.queue.slice(0, 150);
       // даже без новых событий иногда отправляем снимок прогресса
       if (!batch.length && !this._dirtySnap) return;
       const body = this.payload(batch);
       if (beacon && navigator.sendBeacon) {
-        if (navigator.sendBeacon(url, new Blob([body], { type: "text/plain;charset=utf-8" }))) this.drop(batch.length);
+        if (DB().beacon(body)) this.drop(batch.length);
         return;
       }
       this.sending = true;
       try {
         // text/plain — «простой» запрос без предварительной проверки CORS
-        const r = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" });
-        const j = await r.json().catch(() => ({ ok: r.ok }));
+        const j = await DB().post(body);
         if (j.ok && j.deleted) { this.accountDeleted(); return; }
         if (j.ok) {
           this.drop(batch.length); this._dirtySnap = false; ls.del(LS_RESET);
@@ -157,9 +153,13 @@
       g.querySelector('[data-a="login"]').onclick = () => { if (!restore) this.showGate("restore"); };
       let dupWarned = "";
       const ask = async (params) => {
-        const u = new URL(endpoint());
-        Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
-        return (await fetch(u)).json();
+        const j = await DB().get(params);
+        // пока данные не перенесены из Google-таблицы, ищем ученика и там
+        const miss = !j || !j.ok || j.exists === false;
+        if (miss && DB().usesSupabase() && DB().hasGoogle()) {
+          try { const g = await DB().google.get(params); if (g && g.ok) return g; } catch (x) {}
+        }
+        return j;
       };
       g.querySelector('[data-a="teacher"]').onclick = (e) => {
         e.preventDefault();
@@ -177,9 +177,7 @@
         if (restore) {
           btn.disabled = true; err.textContent = "Ищем…";
           try {
-            const u = new URL(endpoint()); u.searchParams.set("action", "restore");
-            u.searchParams.set("name", name); u.searchParams.set("cls", cls); u.searchParams.set("pin", hash);
-            const j = await (await fetch(u)).json();
+            const j = await ask({ action: "restore", name, cls, pin: hash });
             if (!j.ok) {
               // подскажем, что не так: имя/класс или PIN
               let ex = null;

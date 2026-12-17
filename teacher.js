@@ -10,7 +10,7 @@
   const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const getKey = () => { try { return localStorage.getItem(LS_KEY) || ""; } catch (e) { return ""; } };
   const setKey = (k) => { try { k ? localStorage.setItem(LS_KEY, k) : localStorage.removeItem(LS_KEY); } catch (e) {} };
-  const endpoint = () => (window.EP_CONFIG && window.EP_CONFIG.endpoint) || (() => { try { return JSON.parse(localStorage.getItem("ep.endpoint.override") || '""'); } catch (e) { return ""; } })();
+  const endpoint = () => window.EPDB && EPDB.enabled();
 
   const TYPE = {
     login: ["👤", "Вход"], open: ["👁", "Открыл(а)"], lesson: ["📖", "Урок изучен"],
@@ -30,29 +30,17 @@
   const ok = (v) => v === true || v === "да";
   const bad = (v) => v === false || v === "нет";
 
+  const where = () => (window.EPDB && EPDB.usesSupabase() ? "базой данных" : "Google");
   async function api(params) {
-    const u = new URL(endpoint());
-    Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
-    u.searchParams.set("key", getKey());
-    u.searchParams.set("_", Date.now());
-    let r;
-    try { r = await fetch(u); } catch (x) { throw new Error("нет связи с Google (проверьте интернет)"); }
-    const txt = await r.text();
-    try { return JSON.parse(txt); } catch (x) {
-      // Google вернул страницу ошибки вместо данных — достаём из неё текст ошибки скрипта
-      const plain = txt.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, "\n").split("\n").map((s) => s.trim()).filter(Boolean);
-      const msg = plain.find((s) => /Error|Ошибка|Exception|превышен|exceeded|строка|line/i.test(s) && s.length > 8) || `HTTP ${r.status}`;
-      throw new Error("скрипт таблицы ответил ошибкой: " + msg.slice(0, 300));
-    }
+    try { return await EPDB.get(Object.assign({}, params, { key: getKey() })); }
+    catch (x) { throw new Error(`нет связи с ${where()} (проверьте интернет)`); }
   }
 
   async function post(data) {
-    let r;
-    try { r = await fetch(endpoint(), { method: "POST", body: JSON.stringify(Object.assign({ key: getKey() }, data)), headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow" }); }
-    catch (x) { throw new Error("нет связи с Google (проверьте интернет)"); }
-    const j = await r.json().catch(() => null);
-    if (!j) throw new Error("скрипт таблицы не ответил. Обновили ли вы Code.gs (новая версия)?");
-    if (!j.ok) throw new Error(j.error === "no student" ? "скрипт таблицы старый — обновите Code.gs (новая версия развертывания)" : j.error || "ошибка");
+    let j;
+    try { j = await EPDB.teacherPost(Object.assign({ key: getKey() }, data)); }
+    catch (x) { throw new Error(`нет связи с ${where()} (проверьте интернет)`); }
+    if (!j || !j.ok) throw new Error(j && j.error === "no student" ? "скрипт таблицы старый — обновите Code.gs (новая версия развертывания)" : (j && j.error) || "ошибка");
     return j;
   }
 
@@ -168,7 +156,7 @@
     }
     if (!getKey()) {
       const f = h(`<form class="card" style="max-width:460px"><span class="ep-label">Для учителя</span><h1 style="margin:8px 0 10px">Вход для учителя</h1>
-        <p class="muted small">Введите пароль учителя (значение TEACHER_KEY в скрипте таблицы). Он сохранится только в этом браузере.</p>
+        <p class="muted small">Введите пароль учителя. Он сохранится только в этом браузере.</p>
         <input type="password" name="k" required placeholder="Пароль учителя" style="width:100%;height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit">
         <div class="small t-bad" style="min-height:1.4em;margin:6px 0"></div>
         <button class="btn btn-primary">Войти</button></form>`);
@@ -211,6 +199,48 @@
     return el;
   }
 
+  // Перенос из Google-таблицы в базу данных: ученики, удалённые копии и вся история действий (частями)
+  function importCard() {
+    if (!(window.EPDB && EPDB.usesSupabase() && EPDB.hasGoogle())) return null;
+    const card = h(`<div class="card t-import"><b>📦 Перенос из Google-таблицы</b>
+      <p class="small muted" style="margin:6px 0 10px">Журнал уже работает на базе данных. Перенесите сюда учеников, их прогресс и всю историю действий из Google-таблицы. Это можно сделать один раз; повторное нажатие ничего не задвоит, а после обрыва связи перенос продолжится с того же места.</p>
+      <div class="btn-row"><button class="btn btn-primary btn-sm" data-a="imp">Перенести данные</button></div>
+      <div class="small t-import-log" style="margin-top:8px"></div></div>`);
+    const log = card.querySelector(".t-import-log"), btn = card.querySelector('[data-a="imp"]');
+    const say = (t, bad) => { log.innerHTML = bad ? `<span class="t-bad">${t}</span>` : t; };
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        let gkey = getKey();
+        let st = await EPDB.google.get({ action: "export", what: "students", key: gkey });
+        if (!st.ok && /парол/i.test(st.error || "")) {
+          gkey = prompt("Пароль учителя от Google-таблицы (TEACHER_KEY в скрипте) отличается. Введите его:") || "";
+          st = await EPDB.google.get({ action: "export", what: "students", key: gkey });
+        }
+        if (!st.ok) throw new Error(st.error || "Google-таблица не ответила");
+        if (!st.students) throw new Error("скрипт таблицы старый — обновите Code.gs (новая версия развертывания)");
+        say(`Ученики: ${st.students.length}…`);
+        const r1 = await post({ action: "import", batch: "students", students: st.students, deleted: st.deleted || [] });
+        const nSt = r1.skipped ? `${st.students.length} (уже были перенесены)` : r1.students;
+        let off = 0, total = null, moved = 0;
+        for (;;) {
+          const ev = await EPDB.google.get({ action: "export", what: "events", offset: off, limit: 400, key: gkey });
+          if (!ev.ok) throw new Error(ev.error || "Google-таблица не ответила");
+          total = ev.total;
+          if (!ev.events.length) break;
+          const r = await post({ action: "import", batch: "ev:" + off, events: ev.events });
+          moved += r.events || 0;
+          off += 400;
+          say(`Ученики: ${nSt} ✓ · история: ${Math.min(off, total)} из ${total}…`);
+          if (off >= total) break;
+        }
+        say(`✅ Готово: учеников ${nSt}, действий перенесено ${moved}${moved < (total || 0) ? ` (остальные ${total - moved} уже были перенесены раньше)` : ""}. Нажмите «↻ Обновить».`);
+      } catch (x) { say("Перенос прервался: " + esc(x.message) + ". Нажмите кнопку ещё раз — продолжим с того же места.", true); }
+      btn.disabled = false;
+    };
+    return card;
+  }
+
   function renderAll(C, body) {
     const { students, events } = state.data;
     const classes = [...new Set(students.map((s) => String(s.cls)))].sort();
@@ -224,6 +254,7 @@
     const avg = students.length ? Math.round(students.reduce((a, s) => a + (Number(s.pct) || 0), 0) / students.length) : 0;
 
     body.innerHTML = "";
+    const imp = importCard(); if (imp) body.appendChild(imp);
     body.appendChild(h(`<div class="stats ep-stats" style="margin-bottom:16px">
       <div class="stat hl"><b>${students.length}</b><span>учеников</span></div>
       <div class="stat"><b>${activeToday}</b><span>активны за 24 часа</span></div>
