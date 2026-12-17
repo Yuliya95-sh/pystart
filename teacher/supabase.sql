@@ -49,6 +49,7 @@ create table if not exists events (
 );
 comment on table events is 'Каждое действие ученика: урок, проверка задачи, тест, открытие страницы';
 create index if not exists events_sid_id on events (sid, id desc);
+create index if not exists events_sid_ts on events (sid, ts);
 
 create table if not exists solved_code (
   sid  text not null,
@@ -323,6 +324,12 @@ begin
     end if;
     for ev in select * from jsonb_array_elements(coalesce(b -> 'events', '[]')) loop
       if coalesce(ev ->> 'sid', '') = '' then continue; end if;
+      -- это действие уже есть в базе (пришло напрямую с сайта, а в таблицу — копией) — пропускаем
+      if coalesce(ev ->> 'ts', '') <> '' and exists (
+           select 1 from events e where e.sid = ev ->> 'sid' and e.ts = ev ->> 'ts'
+             and e.type is not distinct from (ev ->> 'type') and e.item is not distinct from (ev ->> 'item')) then
+        continue;
+      end if;
       perform ep_add_event(ev, jsonb_build_object('sid', ev ->> 'sid', 'name', ev ->> 'name', 'cls', ev ->> 'cls'),
                            coalesce(ep_ts(ev ->> 'at'), ep_ts(ev ->> 'ts'), now()));
       ne := ne + 1;

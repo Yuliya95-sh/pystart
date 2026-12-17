@@ -206,6 +206,7 @@
   // Перенос из Google-таблицы в базу данных: ученики, удалённые копии и вся история действий (частями)
   function importCard() {
     if (!(window.EPDB && EPDB.usesSupabase() && EPDB.hasGoogle())) return null;
+    try { if (localStorage.getItem("ep.importDone")) return null; } catch (e) {}   // перенос уже завершён
     const card = h(`<div class="card t-import"><b>📦 Перенос из Google-таблицы</b>
       <p class="small muted" style="margin:6px 0 10px">Журнал уже работает на базе данных. Перенесите сюда учеников, их прогресс и всю историю действий из Google-таблицы. Это можно сделать один раз; повторное нажатие ничего не задвоит, а после обрыва связи перенос продолжится с того же места.</p>
       <div class="btn-row"><button class="btn btn-primary btn-sm" data-a="imp">Перенести данные</button></div>
@@ -248,6 +249,7 @@
           off = next;
           say(`Ученики: ${nSt} ✓ · история: ${off} из ${total}…`);
         }
+        try { localStorage.setItem("ep.importDone", "1"); } catch (e) {}
         say(`✅ Готово: учеников ${nSt}, история перенесена полностью (${total} строк${moved < total ? `, из них сейчас ${moved}, остальные раньше` : ""}). Нажмите «↻ Обновить».`);
       } catch (x) { say("Перенос прервался: " + esc(x.message) + ". Нажмите кнопку ещё раз — продолжим с того же места.", true); }
       btn.disabled = false;
